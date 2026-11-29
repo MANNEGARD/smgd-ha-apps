@@ -5,8 +5,12 @@ App-förråd för Home Assistant med **SMGD Bridge**, den lokala agenten för SM
 Lägg till förrådet i Home Assistant under **Inställningar → Tillägg → Tilläggsbutik → ⋮ → Förråd**:
 
 ```
-https://github.com/SMGD-MP/smgd-ha-apps
+https://github.com/MANNEGARD/smgd-ha-apps
 ```
 
-Här finns bara appens beskrivning (inställningar, dokumentation, ikon). Själva avbilden hämtas
-från `ghcr.io/smgd-mp/smgd-bridge-{arch}`.
+Förrådet låg tidigare under `SMGD-MP`. Har du lagt till den gamla adressen fungerar den via omdirigering –
+lägg inte till förrådet en gång till.
+
+Här finns appens beskrivning (inställningar, dokumentation, ikon), `Dockerfile` och bryggans färdiga paket
+(`bridge.mjs`). Home Assistant bygger avbilden själv vid installation och uppdatering; ingen avbild hämtas från
+ett container-register. Källkoden finns i det privata `MANNEGARD/smgd-developer-lab` (`apps/bridge`).
