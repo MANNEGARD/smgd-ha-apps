@@ -57,14 +57,17 @@ def standard() -> dict:
         "TIDSGRANS_S": "20",
         "ANMALAN_MIN": "60",
         "ENV": "/etc/smgd/rapport.env",
+        "TJANSTFIL": "/run/smgd-rapport-tjanster/tjanster.json",  # skrivs av smgd-rapport-tjanster.service (har systemd-åtkomst, inget nät); rapportören når inte systemd själv
         "NYCKELFIL": "/etc/smgd/rapport-nyckel",
         "TILLSTAND": "/var/lib/smgd-rapport",
         "ANMALNINGAR": "/var/lib/smgd/anmalningar",
         "BACKUPKAT": "/var/lib/smgd-restic",
         "VPSHAMTA_STATUS": "/var/lib/smgd-vps-hamta/status.json",
         "VPSBACKUP_STATUS": "/var/lib/smgd-backup/status.json",
+        "VERKTYG_STATUS": "/var/lib/smgd-verktyg-status/status.json",
         "ATGARDER": "/etc/smgd/atgarder.conf",
-        "ATGARD_KAT": "/var/lib/smgd/atgard",
+        "ATGARD_KO": "/var/lib/smgd/atgard/uppdrag",          # det ENDA rapportören och live-tjänsten får skriva i
+        "ATGARD_INTERN": "/var/lib/smgd/atgard-intern",      # bara smgd-atgard skriver här; rapportören läser resultat och pågår
         "LIVE": "ja",
         "LIVE_URL": "",
         "LIVE_MAX_MIN": "30",
@@ -100,6 +103,10 @@ def las_config() -> dict:
             c[k] = os.environ[f"SMGD_RAPPORT_{k}"]
     if not c["MASKIN"]:
         c["MASKIN"] = socket.gethostname().split(".")[0].lower()
+    # Nyckeln kan komma som en systemd-"credential" (LoadCredential=nyckel:/etc/smgd/rapport-nyckel): live-tjänsten körs som DynamicUser och når inte /etc/smgd/rapport-nyckel själv.
+    cred = os.environ.get("CREDENTIALS_DIRECTORY", "")
+    if cred and c["NYCKELFIL"] == standard()["NYCKELFIL"] and "SMGD_RAPPORT_NYCKELFIL" not in os.environ and os.path.isfile(os.path.join(cred, "nyckel")):
+        c["NYCKELFIL"] = os.path.join(cred, "nyckel")
     return c
 
 
@@ -264,11 +271,33 @@ def diskar(mounts_text: str, statvfs=os.statvfs, ar_katalog=os.path.isdir) -> li
 
 
 # ---------- tjänster ----------
-def tjanst_lage(unit: str) -> dict:
-    p = kor(["systemctl", "show", "-p", "LoadState", "-p", "ActiveState", "-p", "SubState", "-p", "Result", "-p", "Type", "--", unit], 10)
+SYSTEMD_EGENSKAPER = ("LoadState", "ActiveState", "SubState", "Result", "Type")
+TJANSTFIL_MAX_ALDER_S = 300
+
+
+def systemd_egenskaper(c: "dict | None", unit: str) -> "dict | None":
+    """Egenskaperna för en enhet. Rapportören når inte systemd själv (D-Bus och /run/systemd/private är spärrade i enheten, N2): hjälptjänsten
+    smgd-rapport-tjanster skriver dem i en fil. Finns ingen fil alls (kört för hand, äldre installation) frågas systemctl direkt. None = svar saknas."""
+    fil = c.get("TJANSTFIL") if c else None
+    if fil and os.path.lexists(fil):
+        try:
+            d = las_json_fil(fil)
+            if not isinstance(d, dict) or not isinstance(d.get("tid"), (int, float)) or time.time() - d["tid"] > TJANSTFIL_MAX_ALDER_S or not isinstance(d.get("enheter"), dict):
+                return None
+            e = d["enheter"].get(unit)
+            return {k: str(e.get(k, "")) for k in SYSTEMD_EGENSKAPER} if isinstance(e, dict) else None
+        except (OSError, ValueError):
+            return None
+    p = kor(["systemctl", "show"] + [x for k in SYSTEMD_EGENSKAPER for x in ("-p", k)] + ["--", unit], 10)
     if p is None or p.returncode != 0:
-        return {"namn": kapa(unit, LANGD_NAMN), "lage": "varning", "text": "systemctl svarade inte"}
-    v = dict(r.split("=", 1) for r in p.stdout.splitlines() if "=" in r)
+        return None
+    return dict(r.split("=", 1) for r in p.stdout.splitlines() if "=" in r)
+
+
+def tjanst_lage(unit: str, c: "dict | None" = None) -> dict:
+    v = systemd_egenskaper(c, unit)
+    if v is None:
+        return {"namn": kapa(unit, LANGD_NAMN), "lage": "varning", "text": "tjänstens status saknas (systemctl svarade inte eller hjälptjänsten har inte kört)"}
     namn = kapa(unit, LANGD_NAMN)
     if v.get("LoadState") != "loaded":
         return {"namn": namn, "lage": "fel", "text": f"enheten finns inte ({v.get('LoadState', '?')})"}
@@ -306,7 +335,7 @@ def docker_containrar(c: dict) -> list:
 
 
 def tjanster(c: dict) -> list:
-    ut = [tjanst_lage(u) for u in re.split(r"[,\s]+", c["TJANSTER"]) if u]
+    ut = [tjanst_lage(u, c) for u in re.split(r"[,\s]+", c["TJANSTER"]) if u]
     ut += docker_containrar(c)
     return ut
 
@@ -392,6 +421,45 @@ def vps_backup(c: dict) -> "tuple[dict | None, list]":
     if ok:
         return {"forrad": "vps-backup", "senast_lyckad": iso_ur_text(senast) or tid, "storlek": storlek or None, "lage": "ok", "text": ""}, []
     return {"forrad": "vps-backup", "senast_lyckad": iso_ur_text(senast), "storlek": None, "lage": "fel", "text": kapa(fel or "backupen misslyckades", LANGD_TEXT)}, []
+
+
+def verktyg_status(c: dict) -> "tuple[dict | None, list]":
+    """Verktygsuppdateraren (D-049, docs/operations/verktygsuppdatering.md) skriver /var/lib/smgd-verktyg-status/status.json:
+    {"tid": ISO, "ok": bool, "digest": "…", "commit": "<40 hex>", "forsokt": "", "fel": "…"}. Visas som tjänsten "Verktygsuppdatering": ok, eller fel med texten
+    (och varning om uppdateraren inte kört på en timme). Det driftsatta committet (de sju första tecknen) står i visningsnamnet. Saknad fil = ingen post
+    (maskinen kör ingen verktygsuppdaterare); trasig fil = en varningsanmälan. Sökvägen är en inställning (SMGD_RAPPORT_VERKTYG_STATUS)."""
+    sokv = c["VERKTYG_STATUS"]
+    try:
+        with open(sokv, encoding="utf-8", errors="replace") as f:
+            text = f.read(8192)
+    except FileNotFoundError:
+        return None, []
+    except OSError as e:
+        return None, [{"niva": "varning", "text": kapa(f"verktygsstatusen {sokv} kan inte läsas ({type(e).__name__})", LANGD_ANMALAN)}]
+    try:
+        d = json.loads(text)
+        if not isinstance(d, dict) or not isinstance(d.get("ok"), bool):
+            raise ValueError("ok ska vara true eller false")
+        tid = iso_ur_text(d.get("tid"))
+        if tid is None:
+            raise ValueError("tid saknas eller har fel form")
+        commit = d.get("commit", "")
+        if not isinstance(commit, str):
+            raise ValueError("commit ska vara text")
+        fel = d.get("fel", "")
+        if not isinstance(fel, str):
+            raise ValueError("fel ska vara text")
+    except ValueError as e:
+        return None, [{"niva": "varning", "text": kapa(f"verktygsstatusen {sokv} är trasig: {e}. Verktygsuppdateringen rapporteras inte", LANGD_ANMALAN)}]
+    kort = commit[:7] if re.fullmatch(r"[0-9a-f]{7,64}", commit) else ""
+    namn = "verktygsuppdatering"
+    visning = f"Verktygsuppdatering ({kort})" if kort else "Verktygsuppdatering"
+    gammal = time.time() - datetime.fromisoformat(tid.replace("Z", "+00:00")).timestamp() > 3600
+    if not d["ok"]:
+        return {"namn": namn, "visningsnamn": visning, "lage": "fel", "text": kapa(fel or "senaste körningen misslyckades", LANGD_TEXT)}, []
+    if gammal:
+        return {"namn": namn, "visningsnamn": visning, "lage": "varning", "text": kapa(f"uppdateraren har inte kört sedan {tid}", LANGD_TEXT)}, []
+    return {"namn": namn, "visningsnamn": visning, "lage": "ok", "text": ""}, []
 
 
 # ---------- virtuella maskiner (Proxmox) ----------
@@ -508,22 +576,45 @@ def atgardslista(c: dict) -> list:
     return ut
 
 
-def atgarder_rapport(c: dict) -> "dict | None":
-    kat = c["ATGARD_KAT"]
-    paslagna = atgardslista(c)
-    pagar = None
+def boot_id() -> str:
     try:
-        fil = os.path.join(kat, "pagar.json")
-        if time.time() - os.stat(fil).st_mtime < 1800:
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+HANGER_EFTER_S = 2 * 3600   # en åtgärd som pågått längre än så blockerar kön (ett i taget): rapportören varnar (M8)
+
+
+def atgard_hanger(c: dict, atg: "dict | None") -> "dict | None":
+    """En tjänstepost när ett uppdrag pågått i över två timmar: en hängande uppgradering stoppar annars alla nya uppdrag tyst."""
+    if not atg or not atg.get("pagar") or not atg.get("pagar_sedan"):
+        return None
+    sek = time.time() - datetime.fromisoformat(atg["pagar_sedan"].replace("Z", "+00:00")).timestamp()
+    if sek <= HANGER_EFTER_S:
+        return None
+    return {"namn": "atgard-pagar", "visningsnamn": "Åtgärd pågår länge", "lage": "varning",
+            "text": kapa(f"en åtgärd har pågått i {int(sek // 3600)} h (sedan {atg['pagar_sedan']}); nya uppdrag väntar. Kontrollera maskinen: ps, dpkg --audit, journalctl -u smgd-atgard", LANGD_TEXT)}
+
+
+def atgarder_rapport(c: dict) -> "dict | None":
+    intern = c["ATGARD_INTERN"]
+    paslagna = atgardslista(c)
+    pagar, pagar_sedan = None, None
+    try:
+        fil = os.path.join(intern, "pagar.json")
+        if time.time() - os.lstat(fil).st_mtime < 6 * 3600:  # en uppgradering får ta tid (den avbryts aldrig), men en gammal fil räknas inte
             d = las_json_fil(fil)
-            if isinstance(d, dict) and isinstance(d.get("id"), str) and UPPDRAG_ID.match(d["id"]):
-                pagar = d["id"]
+            # en pagar.json från en tidigare start av maskinen (annat boot-id) är övergiven: den visas inte som "pågår" (smgd-atgard städar den och ger uppdraget resultatet "avbröts")
+            if isinstance(d, dict) and isinstance(d.get("id"), str) and UPPDRAG_ID.match(d["id"]) and d.get("boot_id") in (None, "", boot_id()):
+                pagar, pagar_sedan = d["id"], iso_ur_text(d.get("start"))
     except (OSError, ValueError):
         pass
     resultat = []
-    for fil in glob.glob(os.path.join(kat, "resultat", "*.json")):
+    for fil in glob.glob(os.path.join(intern, "resultat", "*.json")):
         try:
-            if time.time() - os.stat(fil).st_mtime > 6 * 3600:
+            if time.time() - os.lstat(fil).st_mtime > 6 * 3600:
                 continue
             d = las_json_fil(fil)
             klar = iso_ur_text(d.get("klar")) if isinstance(d, dict) else None
@@ -538,26 +629,56 @@ def atgarder_rapport(c: dict) -> "dict | None":
     resultat.sort(key=lambda r: r["klar"], reverse=True)
     if not paslagna and not resultat and pagar is None:
         return None
-    return {"paslagna": paslagna, "pagar": pagar, "resultat": resultat[:10]}
+    ut = {"paslagna": paslagna, "pagar": pagar, "resultat": resultat[:10]}
+    if pagar_sedan:
+        ut["pagar_sedan"] = pagar_sedan
+    return ut
+
+
+MAX_KO = 5  # högst så många uppdrag i kön: en övertagen portal som skickar ett nytt id varje sekund fyller inte disken
 
 
 def lagg_uppdrag(c: dict, u) -> bool:
-    """Tar emot ett uppdrag ur portalens svar och lägger det i kön för den rotägda åtgärdstjänsten. Bara id, namn och utgångstid sparas;
-    allt annat i svaret kastas. Rapportören avgör ingenting: tjänsten utför bara namn ur /etc/smgd/atgarder.conf."""
+    """Tar emot ett uppdrag ur portalens svar och lägger det i kön för den rotägda åtgärdstjänsten. Bara id, namn och utgångstid sparas; allt annat i svaret kastas.
+    Rapportören avgör ingenting: tjänsten utför bara namn ur /etc/smgd/atgarder.conf, litar inte på kön och kontrollerar allt själv. Kön är det enda rapportören får skriva i."""
     if not isinstance(u, dict):
         return False
     id_, namn, utgar = u.get("id"), u.get("namn"), iso_ur_text(u.get("utgar"))
     if not (isinstance(id_, str) and UPPDRAG_ID.match(id_) and isinstance(namn, str) and ATGARDSNAMN.match(namn) and utgar):
         logga("varning", "portalen skickade ett uppdrag med fel form: ignoreras")
         return False
-    kat = c["ATGARD_KAT"]
-    for under in ("uppdrag", "gjort"):
-        if os.path.exists(os.path.join(kat, under, id_ + ".json")):
-            return False
+    ko, intern = c["ATGARD_KO"], c["ATGARD_INTERN"]
+    # Redan i kön, eller redan hanterat (id-märket i tjänstens egen katalog): portalen lämnar ut ett hämtat uppdrag igen tills maskinen rapporterat det, och det är då ofarligt.
+    if os.path.lexists(os.path.join(ko, id_ + ".json")) or os.path.lexists(os.path.join(intern, "gjort", id_ + ".json")):
+        return False
     try:
-        skriv_atomart(os.path.join(kat, "uppdrag", id_ + ".json"), json.dumps({"id": id_, "namn": namn, "utgar": utgar}), 0o600)
+        namnen = os.listdir(ko)
+    except OSError as e:
+        logga("varning", f"kunde inte läsa kön: {e}")
+        return False
+    nu = time.time()
+    for n in namnen:  # gamla tillfälliga filer (avbruten skrivning) städas; tjänsten ignorerar dem ändå (namnet börjar med punkt)
+        if n.startswith(".tmp-"):
+            try:
+                if nu - os.lstat(os.path.join(ko, n)).st_mtime > 600:
+                    os.unlink(os.path.join(ko, n))
+            except OSError:
+                pass
+    if sum(1 for n in namnen if re.match(r"^[A-Za-z0-9_-]{22}\.json$", n)) >= MAX_KO:
+        logga("varning", f"kön har redan {MAX_KO} uppdrag: uppdraget {id_[:6]}… läggs inte till")
+        return False
+    tmp = os.path.join(ko, f".tmp-{os.getpid()}-{id_}")
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"id": id_, "namn": namn, "utgar": utgar}))
+        os.rename(tmp, os.path.join(ko, id_ + ".json"))
     except OSError as e:
         logga("varning", f"kunde inte lägga uppdraget i kön: {e}")
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
         return False
     logga("info", f"uppdrag mottaget: {namn} ({id_[:6]}…); den rotägda åtgärdstjänsten avgör om det får utföras")
     return True
@@ -567,8 +688,8 @@ def lagg_uppdrag(c: dict, u) -> bool:
 def live_stods(c: dict) -> bool:
     if c["LIVE"] == "nej":
         return False
-    p = kor(["systemctl", "is-active", "smgd-rapport-live.service"], 5)
-    return bool(p and p.stdout.strip() == "active")
+    v = systemd_egenskaper(c, "smgd-rapport-live.service")
+    return bool(v and v.get("ActiveState") == "active")
 
 
 class Provtagare:
@@ -806,9 +927,16 @@ def samla(c: dict, spara: bool) -> "tuple[dict, dict]":
     tj = tjanster(c)
     bk, extra_tj, anm_bk = backuper(c, bk_ok)
     tj += extra_tj
+    vt, anm_vt = verktyg_status(c)
+    if vt:
+        tj.append(vt)
+    atg = atgarder_rapport(c)
+    hg = atgard_hanger(c, atg)
+    if hg:
+        tj.append(hg)
     vm, anm_vm = virtuella_maskiner()
     upd, anm_upd = uppdateringar(c)
-    anm = anmalningar(c) + anm_vm + anm_upd + anm_bk
+    anm = anmalningar(c) + anm_vm + anm_upd + anm_bk + anm_vt
     anm.sort(key=lambda a: VIKT[a["niva"]])
     unika, namn = [], set()
     for x in tj:  # portalen avvisar dubbletter
@@ -827,7 +955,7 @@ def samla(c: dict, spara: bool) -> "tuple[dict, dict]":
         "virtuella_maskiner": vm if vm is not None else [],
         "anmalningar": anm[:MAX_ANMALNINGAR],
         "live": live_stods(c),
-        "atgarder": atgarder_rapport(c),
+        "atgarder": atg,
     }
     return r, bk_ok
 
@@ -1013,6 +1141,23 @@ def cmd_visa(c: dict) -> int:
     return 0
 
 
+def cmd_tjanster(c: dict) -> int:
+    """Hjälptjänsten smgd-rapport-tjanster (ingen nätverksåtkomst, skrivskyddad): frågar systemd om de enheter rapportören ska titta på och skriver svaren i en fil.
+    Det är den enda delen som talar med systemd; rapportören, som talar med portalen, gör det inte."""
+    enheter = [u for u in re.split(r"[,\s]+", c["TJANSTER"]) if u] + ["smgd-rapport-live.service"]
+    ut = {}
+    for u in dict.fromkeys(enheter):
+        p = kor(["systemctl", "show"] + [x for k in SYSTEMD_EGENSKAPER for x in ("-p", k)] + ["--", u], 10)
+        if p is not None and p.returncode == 0:
+            ut[u] = dict(r.split("=", 1) for r in p.stdout.splitlines() if "=" in r)
+    try:
+        skriv_atomart(c["TJANSTFIL"], json.dumps({"tid": time.time(), "enheter": ut}), 0o644)
+    except OSError as e:
+        print(f"FEL: kunde inte skriva {c['TJANSTFIL']}: {e.strerror}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def cmd_status(c: dict) -> int:
     lage = las_lage(c)
     print(f"Rapportör:   {RAPPORTOR}")
@@ -1056,7 +1201,9 @@ def main(argv: list) -> int:
         return cmd_status(c)
     if kmd == "live":
         return cmd_live(c)
-    print(f"FEL: okänt underkommando: {kmd} (visa | skicka | nyckel | status | live)", file=sys.stderr)
+    if kmd == "tjanster":
+        return cmd_tjanster(c)
+    print(f"FEL: okänt underkommando: {kmd} (visa | skicka | nyckel | status | live | tjanster)", file=sys.stderr)
     return 2
 
 
