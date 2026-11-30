@@ -5,6 +5,8 @@ källan är smgd-infrastructure). Det Home Assistant-specifika kommer ur delat/h
 Inställningarna ligger i gruppen "report" i appens inställningar (/data/options.json):
   enabled, portal_url, report_path (standard /api/supervisor/rapport), machine_name, machine_key (lösenordsfält), interval_seconds,
   show_integrations (standard false: läser integrationer i fel ur Home Assistant Core, se ha_core.py)
+  live (standard true: livevärden med sekundvisning medan SMGD Supervisor är öppen, se ha_live.py)
+  allow_updates (standard false: "Uppdatera härifrån", se ha_uppdatering.py; kräver rollen manager)
 Anmälningar (rapportens "anmalningar") läses ur filerna i /data/anmalningar/ som andra delar av appen (åtkomstdelen) lägger där, se anmalningar_ur_katalog().
 Nyckeln läses ur filen, hålls bara i minnet och i Authorization-huvudet, skrivs aldrig ut och loggas aldrig.
 """
@@ -17,11 +19,15 @@ import stat
 import sys
 import time
 
+import threading
+
 import ha_core
 import ha_insamling as HA
+import ha_live
+import ha_uppdatering as HU
 import smgd_rapport_karna as R
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 RAPPORTOR = f"smgd-home-rapport {VERSION} ({R.RAPPORTOR})"
 OPTIONER = os.environ.get("SMGD_HOME_OPTIONS", "/data/options.json")
 HALSA = os.environ.get("SMGD_HOME_HALSA", "/tmp/smgd-home-halsa")
@@ -31,8 +37,11 @@ ANMALNINGAR = os.environ.get("SMGD_HOME_ANMALNINGAR", os.path.join(DATAKAT, "anm
 MAX_ANMALNINGSFILER = 15   # högst så många filer tas med per rapport (portalen tar högst 20 anmälningar; 2 platser är reserverade för rapportdelens egna)
 MAX_ANMALAN_BYTE = 4096
 ANMALAN_MIN = 60           # giltighet om filen inte anger giltig_min
+ATGARD = os.environ.get("SMGD_HOME_ATGARD", os.path.join(DATAKAT, "atgard"))  # markörer, pågående uppdrag och resultat (ha_uppdatering.py)
 STOPP = [False]
 logga = R.logga
+VAK = threading.Event()   # sätts när ett uppdrag börjar eller är klart: huvudloopen skickar då en rapport direkt (högst var 5:e sekund, portalens gräns)
+DRIFT = {"ctx": None, "utforare": None, "live": None}   # sätts i main(): uppdragskontexten, uppdragstråden och livetråden (None = inte startade, t.ex. i prov av enstaka funktioner)
 
 
 def las_optioner():
@@ -195,16 +204,16 @@ def tjanster_av(ha):
     return ut
 
 
-def uppdateringar_av(ha):
-    appar = []
-    for namn, d in (("Home Assistant OS", ha["os"]), ("Home Assistant Core", ha["core"]), ("Home Assistants Supervisor", ha["supervisor"])):
-        if d and d.get("update_available") and d.get("version_latest"):
-            appar.append({"namn": namn, "korande": R.kapa(d.get("version") or "", 64), "erbjuden": R.kapa(d["version_latest"], 64)})
-    for a in ha["appar"]:
-        if a["update_available"] and a["version_latest"]:
-            appar.append({"namn": R.kapa(a["namn"], 64), "korande": R.kapa(a["version"], 64), "erbjuden": R.kapa(a["version_latest"], 64)})
-    # paket_vantande och omstart_kravs gäller operativsystemets paket: Home Assistant OS har inga sådana att rapportera
-    return {"paket_vantande": None, "omstart_kravs": None, "appar": appar[:50]}
+def uppdateringar_av(ha, sjalv=None):
+    """Samma form som rapportörens (README §10b): en lista med en post per väntande uppdatering, {typ, id, namn, fran, till}, för Core, Supervisor, OS och tilläggen, så att SMGD Supervisors
+    generiska kort visar den med val och ignorering. paket_vantande är antalet i listan (portalens kort räknar med det), `appar` är tom (annars visas samma sak två gånger).
+    Appen själv ingår inte (Home Assistant låter den inte uppdatera sig själv: se ha_uppdatering.py) och får en info-anmälan i stället."""
+    lista, kapad, _ = HU.lista_ur_ha(ha, sjalv)
+    ut = {"paket_vantande": len(lista) if lista is not None else None, "omstart_kravs": HU.omstart_kravs(ha), "appar": []}
+    if lista is not None:   # inget alls läsbart: ingen lista (portalen faller då tillbaka på "uppdatera alla" och säger det)
+        ut["lista"] = lista
+        ut["lista_kapad"] = kapad
+    return ut
 
 
 def integrationer_av(klient):
@@ -258,14 +267,86 @@ def samla_rapport(c, klient, namn, alt=None):
     tj = tjanster_av(ha)
     if alt.get("show_integrations") is True:
         tj += integrationer_av(klient)
+    ctx = DRIFT["ctx"]
+    sjalv = ctx.sjalv() if ctx else None
+    _, _, sjalv_vantar = HU.lista_ur_ha(ha, sjalv)
+    if sjalv_vantar:
+        anm.append({"niva": "info", "text": R.kapa(f"SMGD Home {sjalv_vantar[1]} väntar (kör {sjalv_vantar[0]}). Home Assistant tillåter inte att en app uppdaterar sig själv: uppdatera den under Inställningar → Appar.", 500)})
+    atg, paslagna = None, []
+    if ctx:
+        tillat = alt.get("allow_updates") is True
+        if tillat and DRIFT["utforare"] is None:
+            anm.append({"niva": "varning", "text": "Uppdatera härifrån är påslaget (report.allow_updates), men appen kan inte skriva i sin uppdragskatalog: inga åtgärder erbjuds. Se loggen."})
+        else:
+            paslagna = HU.paslagna_atgarder(tillat, ctx.las)
+            if tillat and not paslagna:
+                anm.append({"niva": "varning", "text": "Uppdatera härifrån är påslaget (report.allow_updates), men Home Assistants Supervisor släpper inte igenom appens roll manager (GET /core/stats nekades): inga åtgärder erbjuds."})
+        atg = HU.atgarder_rapport(ATGARD, paslagna)
     anm += anmalningar_ur_katalog(hemligheter=las_hemligheter())
     return {
         "version": 1, "maskin": namn, "tid": R.iso(time.time()), "rapportor": R.kapa(RAPPORTOR, 64),
         "matvarden": mv, "tjanster": tj[:R.MAX_TJANSTER],
         "backuper": backuper_av(ha, not any(f["kalla"] == "/backups/info" for f in ha["fel"])),
-        "uppdateringar": uppdateringar_av(ha), "virtuella_maskiner": [], "anmalningar": anm[:R.MAX_ANMALNINGAR],
-        "live": False, "atgarder": None,
+        "uppdateringar": uppdateringar_av(ha, sjalv), "virtuella_maskiner": [], "anmalningar": anm[:R.MAX_ANMALNINGAR],
+        "live": live_igang(alt), "atgarder": atg,
     }
+
+
+# ---------- live och uppdrag (trådar i den här processen) ----------
+def live_igang(alt):
+    """Sant när livedelen är påslagen (report.live, standard true) och tråden lever: portalen visar då sekundvisning."""
+    t = DRIFT["live"]
+    return bool(alt.get("live", True) is not False and t is not None and t.is_alive())
+
+
+def live_inst():
+    """(c, nyckel) för livetråden när rapportdelen och livedelen är påslagna och inställda (samma kontroller som en_cykel, men tyst: en_cykel loggar orsaken), annars None."""
+    o = las_alternativ()
+    if o.get("enabled") is not True or o.get("live", True) is False:
+        return None
+    bas = (o.get("portal_url") or "").strip().rstrip("/")
+    vag = (o.get("report_path") or "/api/supervisor/rapport").strip()
+    namn = (o.get("machine_name") or "").strip()
+    nyckel = (o.get("machine_key") or "").strip()
+    if not bas or not R.MASKINNAMN.match(namn) or not R.NYCKEL_FORM.match(nyckel):
+        return None
+    url = bas + (vag if vag.startswith("/") else "/" + vag)
+    return {"URL": url, "LIVE_URL": "", "TIDSGRANS_S": "20", "TILLAT_HTTP": os.environ.get("SMGD_HOME_TILLAT_HTTP", "nej")}, nyckel
+
+
+def ta_emot_uppdrag(rå):
+    u = DRIFT["utforare"]
+    if u is not None:
+        u.ta_emot(rå)
+
+
+def starta_tradar():
+    """Uppdragstråden (kör kontrollerade uppdrag ett i taget) och livetråden. Båda är daemon-trådar: huvudtråden rapporterar vidare medan de arbetar.
+    Går uppdragskatalogen inte att använda startar bara livetråden; då rapporteras inga åtgärder som påslagna (se samla_rapport)."""
+    ctx = HU.Ctx(tillat=lambda: las_alternativ().get("allow_updates") is True)
+    DRIFT["ctx"] = ctx
+    try:
+        HU.atgard_katalog(ATGARD)
+        HU.atgard_start(ATGARD)
+        DRIFT["utforare"] = HU.Utforare(ctx, ATGARD, STOPP, VAK.set)
+        DRIFT["utforare"].start()
+    except OSError as e:
+        DRIFT["utforare"] = None
+        logga("varning", f"uppdragskatalogen {ATGARD} kan inte användas ({type(e).__name__}): Uppdatera härifrån fungerar inte")
+
+    def live_slinga():
+        while not STOPP[0]:
+            try:
+                ha_live.kor_live(live_inst, ta_emot_uppdrag, STOPP)
+            except Exception as e:  # noqa: BLE001 - livetråden får aldrig dö tyst eller fälla rapporten
+                logga("fel", f"oväntat fel i livedelen: {type(e).__name__}: {R.kapa(str(e), 150)}")
+                for _ in range(10):
+                    if STOPP[0]:
+                        return
+                    time.sleep(1)
+    t = threading.Thread(target=live_slinga, name="live", daemon=True)
+    DRIFT["live"] = t
+    t.start()
 
 
 # ---------- huvudloop ----------
@@ -326,6 +407,7 @@ def en_cykel(lage, klient):
         lage.en_gang("ok", "rapporten skickas (första lyckade sändningen)", "info", var_s=10 ** 9)
         if svar.get("ignorerade"):
             lage.en_gang("ignorerade", f"portalen ignorerade fält i rapporten: {R.kapa(', '.join(map(str, svar['ignorerade'])), 200)}")
+        ta_emot_uppdrag(svar.get("uppdrag"))
         return
     lage.fel_i_rad += 1
     if status == 401:
@@ -350,6 +432,7 @@ def main():
     signal.signal(signal.SIGINT, sluta)
     lage = Lage()
     klient = HA.SupervisorKlient()
+    starta_tradar()
     logga("info", f"rapportdelen startad ({RAPPORTOR})")
     while not STOPP[0]:
         t0 = time.monotonic()
@@ -364,7 +447,10 @@ def main():
             iv = 60
         iv = max(30, min(600, iv)) if os.environ.get("SMGD_HOME_PROV_INTERVALL") is None else int(os.environ["SMGD_HOME_PROV_INTERVALL"])
         while not STOPP[0] and time.monotonic() - t0 < iv:
+            if VAK.is_set() and time.monotonic() - t0 >= 5:
+                break   # ett uppdrag har börjat eller blivit klart: rapportera direkt så att SMGD Supervisor ser det inom sekunder
             time.sleep(0.5)
+        VAK.clear()
     logga("info", "rapportdelen stoppad")
     return 0
 

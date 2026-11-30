@@ -1,6 +1,6 @@
 # SMGD Home – dokumentation
 
-Appen har två delar: **rapportdelen** (på som standard) och **åtkomstdelen** (av som standard).
+Appen har två delar: **rapportdelen** (på som standard, med livevärden på och "Uppdatera härifrån" av) och **åtkomstdelen** (av som standard).
 
 ## Säkerhet och behörigheter – läs först
 Home Assistant ger behörigheter till **hela appen**. SMGD Home ber därför om åtkomstdelens behörigheter hela tiden, även om du aldrig slår på åtkomstdelen:
@@ -10,8 +10,8 @@ Home Assistant ger behörigheter till **hela appen**. SMGD Home ber därför om 
 - **Skrivrätt till konfigurationsmappen** (`/config`), inklusive `secrets.yaml` i klartext, och läsrätt till `/ssl`.
 - **Port 8788** (bara när åtkomstdelen är på).
 
-**När åtkomstdelen är avstängd** (standard) gör appen bara det rapportdelen gör: läser skrivskyddade `…/info`-vägar hos Home Assistants Supervisor och skickar rapporten. Ingen port lyssnar,
-och inget hos Home Assistant Core anropas (om du inte slår på `report.show_integrations`).
+**När åtkomstdelen är avstängd** (standard) gör appen bara det rapportdelen gör: läser skrivskyddade `…/info`-vägar hos Home Assistants Supervisor (och `GET /core/stats`, som bara visar att rollen manager gäller), skickar rapporten och livevärdena. Ingen port lyssnar,
+och inget hos Home Assistant Core anropas (om du inte slår på `report.show_integrations`). **Från 0.5.0 skriver rapportdelen mot Home Assistants Supervisor om du slår på `report.allow_updates`** (standard av, se "Uppdatera härifrån" nedan).
 
 **När åtkomstdelen är på** kan den som har åtkomstnyckeln, från en tillåten adress, läsa i princip allt i Home Assistant (även hemligheter) och, efter ditt ja i Claude Code, ändra det: filer, tjänster, appar,
 säkerhetskopior och uppdateringar. Tänk på:
@@ -37,6 +37,22 @@ säkerhetskopior och uppdateringar. Tänk på:
 3. Spara och starta appen. Loggen säger "rapportdelen startad". Efter någon minut slutar maskinen vara tyst på övervakningssidan.
 4. Vill du se integrationer i fel på övervakningssidan: slå på **Visa integrationer i fel**.
 
+## Uppdatera härifrån (`report.allow_updates`, av som standard)
+SMGD Supervisor visar maskinens väntande uppdateringar (Home Assistant Core, Home Assistants Supervisor, OS och tilläggen) i samma lista som övriga maskiner, med val och ignorering. Slår du på **Uppdatera härifrån** kan en administratör på SMGD Supervisor be appen uppdatera det som väntar (knappen visas först då, och bara när Home Assistants Supervisor släpper igenom appens roll manager).
+
+**Vad som kan hända, och inte.** Portalen skickar bara namnet på en åtgärd och ett urval av vad som ska uppdateras (sort och id), aldrig ett kommando, en adress eller en parameter. Appen läser själv på nytt vad som väntar, vägrar hela uppdraget om något valt inte väntar, och uppdaterar aldrig "allt" av ett felaktigt eller tomt urval. Den kan bara göra det en uppdatering gör; ingen kod, inga filer och inga inställningar skickas från portalen. Åtkomstdelen (Claude Code) har ingen väg hit, och körbar kod genom appen kräver fortfarande de tre bekräftelserna (D-053): uppdateringarna är Home Assistants egna och skapar eller ändrar ingen kod i appen. En som styr SMGD Supervisor (eller har maskinens nyckel) kan däremot starta uppdateringar av det som väntar: det är därför det är avstängt som standard.
+
+**Ordning och säkerhetskopia.** Tillägg → Core → Supervisor → OS. Är OS med tas först en **full säkerhetskopia** (Supervisorns `POST /backups/new/full`; Supervisors API har ingen `backup`-parameter för OS), som appen väntar på och läser tillbaka. Är bara Core med används Supervisorns **eget val** `backup: true` (en delsäkerhetskopia av Core). Misslyckas säkerhetskopian uppdateras varken Core eller OS (tillägg och Supervisor uppdateras ändå). Tillägg uppdateras utan säkerhetskopia, eftersom en säkerhetskopia av ett tillägg kan vara gigabyte stor; vill du ha en, ta den i Home Assistant först.
+
+**Resultatet.** Ett steg räknas som klart först när Home Assistants Supervisor visar den nya versionen. Appen rapporterar direkt när ett uppdrag börjar och när det är klart. Resultatet (vilka som uppdaterades och vilka inte, per post) syns på SMGD Supervisors kort och i åtgärdsloggen. **OS startas inte om**: en OS-uppdatering gäller först efter omstart och kortet säger det. Under en Core- eller Supervisor-uppdatering kan Home Assistant vara onåbart en stund. Stannar appen mitt i ett uppdrag rapporteras det som "avbröts" (aldrig som lyckat); kontrollera då i Home Assistant.
+
+**Appen själv.** SMGD Home kan inte uppdatera sig själv: Home Assistants Supervisor vägrar. Väntar en ny version av appen visas en info-anmälan; uppdatera den under Inställningar → Appar.
+
+**Gränser:** högst ett uppdrag i taget, fem i kön, tio per timme; uppdrag som gått ut körs inte; allt som görs loggas (utan hemligheter) och står i resultatet.
+
+## Livevärden (`report.live`, på som standard)
+Medan SMGD Supervisor är öppen skickar appen ungefär varje sekund processor, minne, disk-I/O och last (maskinens `/proc`, inga kommandon, inget lagras, ingen skrivrätt). När ingen tittar vilar appen med en väntande förfrågan mot portalen. Nät visas inte: appens nät är containerns, inte maskinens. Slå av med `report.live: false`.
+
 ## Komma igång (åtkomstdelen)
 1. Skapa en nyckel (`openssl rand -hex 32`) och skriv den i gruppen **Åtkomst för Claude Code**, fältet nyckel.
 2. Ange **Tillåtna adresser** (t.ex. maskinen där Claude Code körs). Tom lista nekar allt.
@@ -55,5 +71,9 @@ säkerhetskopior och uppdateringar. Tänk på:
 | `portalen nekade nyckeln (401)` | Fel eller indragen nyckel. Hämta en ny, skriv in den och starta om. Inget skickas förrän nyckeln ändrats. |
 | `portalen nåddes inte` | Övervakningssidan är nere eller nätet saknas. Appen försöker igen nästa intervall utan kö. |
 | `portalen ignorerade fält` | Appen och sidan har olika schemaversioner. Rapporten togs ändå emot. |
+| `live: någon tittar på SMGD Supervisor, börjar sända` / `slutar sända` | Livevärdena startar och slutar. |
+| `uppdrag mottaget: … appen kontrollerar det mot Home Assistants Supervisor innan något görs` | SMGD Supervisor bad om en uppdatering (bara med `allow_updates` på). |
+| `uppdrag …: ok/fel, N uppdaterade, M inte` | Resultatet. Detaljerna står på SMGD Supervisor. |
+| `portalen skickade ett uppdrag med fel form …` | Uppdraget ignorerades helt (aldrig "uppdatera allt"). |
 
 Nycklarna skrivs aldrig i loggen. Mer om behörigheter och hur man lägger till fler delar: README.md.

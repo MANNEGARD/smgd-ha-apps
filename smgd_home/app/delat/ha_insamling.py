@@ -28,7 +28,8 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
-SLUG = re.compile(r"^[A-Za-z0-9_]{1,64}$")
+# Home Assistants Supervisor tillåter [-_.A-Za-z0-9]+ i en apps slug (RE_SLUG i supervisor/apps/const.py); en slug med bindestreck (t.ex. frigate-fa) ska inte tappas bort.
+SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 
 class SupervisorFel(Exception):
@@ -119,7 +120,7 @@ def samla(klient):
 
     d = hamta("/os/info")
     if d is not None:
-        ut["os"] = _komp(d, ("version", "version_latest", "update_available", "board"))
+        ut["os"] = _komp(d, ("version", "version_latest", "version_pending", "update_available", "board"))
     d = hamta("/core/info")
     if d is not None:
         ut["core"] = _komp(d, ("version", "version_latest", "update_available"))

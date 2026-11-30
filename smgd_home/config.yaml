@@ -1,7 +1,7 @@
 name: SMGD Home
-version: "0.4.3"
+version: "0.5.0"
 slug: smgd_home
-description: Statusrapport till SMGD Supervisor för maskinen som kör Home Assistant, och (avstängd tills du slår på den) åtkomst för Claude Code.
+description: Statusrapport, livevärden och (avstängd tills du slår på den) uppdatering härifrån till SMGD Supervisor för maskinen som kör Home Assistant, och (avstängd tills du slår på den) åtkomst för Claude Code.
 url: https://github.com/MANNEGARD/smgd-ha-apps/blob/main/smgd_home/DOCS.md
 arch:
   - amd64
@@ -12,8 +12,10 @@ startup: application
 boot: auto
 # BEHÖRIGHETERNA GÄLLER HELA APPEN, även när åtkomstdelen är avstängd (access.enabled: false, standard). Home Assistant kan inte ge en
 # del av en app andra rättigheter än en annan. Varje rad motiveras i README.md ("Behörigheter") och DOCS.md ("Säkerhet och behörigheter").
-#  - hassio_api + hassio_role manager: Home Assistants Supervisor. Rapportdelen läser bara skrivskyddade ".../info"-vägar; åtkomstdelen
+#  - hassio_api + hassio_role manager: Home Assistants Supervisor. Rapportdelen läser skrivskyddade ".../info"-vägar (och GET /core/stats som bara visar att rollen manager gäller); åtkomstdelen
 #    hanterar appar, säkerhetskopior, uppdateringar, loggar, värd, nät och hårdvara (kräver manager; ANTAGANDE att manager räcker, annars admin).
+#    Från 0.5.0 skriver rapportdelen också mot Supervisor, men BARA när report.allow_updates är true (standard false): uppdatering av tillägg, Core, Supervisor och OS och en full säkerhetskopia före OS
+#    (POST /store/addons/<slug>/update, /core/update, /supervisor/update, /os/update, /backups/new/full). Allt det går genom manager enligt Supervisorns källkod (api/middleware/security.py).
 hassio_api: true
 hassio_role: manager
 #  - homeassistant_api: Home Assistant Core genom Supervisorns proxy. Åtkomstdelen läser och ändrar tillstånd, tjänster, register m.m.;
@@ -41,6 +43,8 @@ options:
     report_path: /api/supervisor/rapport
     interval_seconds: 60
     show_integrations: false
+    live: true
+    allow_updates: false
   access:
     enabled: false
     allowed_addresses: []
@@ -59,6 +63,8 @@ schema:
     machine_key: password?
     interval_seconds: int(30,600)
     show_integrations: bool
+    live: bool?
+    allow_updates: bool?
   access:
     enabled: bool
     key: password?
