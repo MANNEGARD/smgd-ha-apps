@@ -4,7 +4,7 @@ Samma modell som rapportören på övriga maskiner (nuc/rapport/README.md §10 o
 {typ, id}. Aldrig ett kommando, en adress eller en parameter. Maskinen (den här filen) kontrollerar allt själv och litar inte på uppdraget:
   * Bara `uppdatera-valda` med ett uttryckligt, giltigt, icke-tomt urval godtas. `uppdatera-paket` ("alla") vägras helt för en Home Assistant-maskin och rapporteras aldrig som påslagen.
     Ett uppdrag där åtgärdsnamn och urval inte hör ihop ignoreras helt. Ett ogiltigt urval blir aldrig "uppdatera allt".
-  * Tillägg: en tilläggsuppdatering är körbar kod, så den har ett EGET val, report.allow_addon_updates (av som standard; D-060, kompletterar D-053). Av: tilläggen tas inte med i listan
+  * Tillägg: en tilläggsuppdatering är körbar kod, så den har ett EGET val, report.allow_addon_updates (av som standard; D-060, kompletterar D-053). Av: tilläggen står kvar i listan med orsaken (`ej`) men kan inte väljas
     (portalen erbjuder dem inte) och ett uppdrag som innehåller ett tillägg vägras helt. Core, Supervisor och OS styrs av report.allow_updates.
   * Utgångstiden får vara högst 30 minuter fram (som Debian-tjänsten).
   * Varje valt id ska stå i appens EGEN lista över väntande uppdateringar i körögonblicket (läst på nytt ur Home Assistants Supervisor, inte ur rapporten eller uppdraget).
@@ -16,7 +16,7 @@ Sorterna (portalens UPPD_SORTER i server/rapport-schema.ts): ha-core (id core), 
 
 Hur varje slag uppdateras (belagt i Home Assistants Supervisors källkod, main 2026-11-30: supervisor/api/{homeassistant,os,supervisor,store,backups,jobs}.py):
   * Tillägg:   POST /store/addons/<slug>/update   (kropp alltid JSON – api_validate läser request.json), bara med report.allow_addon_updates. Med ägarens val "säkerhetskopiera" skickas
-               Supervisorns eget {"backup": true} (delsäkerhetskopia av just det tillägget; kontrolleras INTE av appen, och kan ta tid för stora tillägg). Går inte för appen själv.
+               Supervisorns eget {"backup": true} (delsäkerhetskopia av just det tillägget; kontrolleras INTE, varken av appen eller av Supervisor (apps/manager.py uppdaterar ändå om den misslyckas), och kan ta tid för stora tillägg). Går inte för appen själv.
   * Valet "sakerhetskopia" (true/false) följer med uppdraget; saknas det eller är det ogiltigt gäller true. false = ingen säkerhetskopia alls.
   * Core:      POST /core/update {}  – UTAN backup-valet: Supervisorns `update(backup=True)` anropar do_backup_partial utan att kolla resultatet och backups/manager.py fångar felet, så Core
                uppdateras även om säkerhetskopian misslyckas. Appen tar därför säkerhetskopian SJÄLV: POST /backups/new/partial {homeassistant: true}, kräver en slug, läser tillbaka
@@ -74,8 +74,14 @@ def _vtext(v):
     return t or "okänd"
 
 
+_OKANT_ID = "okant-id"   # platshållare i rapporten för ett tillägg vars slug portalen inte tar (raden har ej; kan inte väljas)
 EJ_TILLAGG = "uppdatering av tillägg härifrån är avstängd (en tilläggsuppdatering är körbar kod och har ett eget val): slå på report.allow_addon_updates i appen, eller uppdatera i Home Assistant"
 EJ_SJALV = "SMGD Home kan inte uppdatera sig själv (Home Assistant tillåter inte att en app gör det): uppdatera den under Inställningar → Appar"
+
+
+def _okand_rad(a, n):
+    return {"typ": "ha-tillagg", "id": f"{_OKANT_ID}-{n}", "namn": R.kapa(a.get("namn") or "tillägg med okänt id", 80), "fran": _vtext(a.get("version")), "till": _vtext(a.get("version_latest")),
+            "ej": "okänt id, kan inte uppdateras härifrån"}
 
 
 def lista_ur_ha(ha, sjalv=None, tillagg_med=True):
@@ -96,7 +102,10 @@ def lista_ur_ha(ha, sjalv=None, tillagg_med=True):
                        "_fran": str(d.get("version") or ""), "_till": str(d.get("version_latest") or "")})
     tillagg, sjalv_vantar = [], None
     for a in ha["appar"]:
-        if not a.get("update_available") or not TILLAGG_ID.fullmatch(a["slug"]):
+        if not a.get("update_available"):
+            continue
+        if not TILLAGG_ID.fullmatch(a["slug"]):   # ett id portalen inte tar: raden visas ändå, med orsak (rapporten får aldrig avvisas för ett id)
+            tillagg.append(_okand_rad(a, len(tillagg)))
             continue
         ar_sjalv = (a["slug"] == sjalv) if sjalv else a["slug"].endswith("_smgd_home")   # utan känd slug: appens slug är <förrådets hash>_smgd_home
         post = {"typ": "ha-tillagg", "id": a["slug"], "namn": R.kapa(a.get("namn") or a["slug"], 80), "fran": _vtext(a.get("version")), "till": _vtext(a.get("version_latest")),
@@ -107,6 +116,9 @@ def lista_ur_ha(ha, sjalv=None, tillagg_med=True):
         elif not tillagg_med:
             post["ej"] = EJ_TILLAGG
         tillagg.append(post)
+    for a in ha.get("okanda_appar", []):   # appar vars slug insamlingen inte kunde använda
+        if a.get("update_available"):
+            tillagg.append(_okand_rad(a, len(tillagg)))
     tillagg.sort(key=lambda p: (p["namn"].lower(), p["id"]))
     ut += tillagg
     kapad = len(ut) > MAX_POSTER

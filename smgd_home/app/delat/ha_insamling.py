@@ -101,13 +101,14 @@ def _komp(d, nycklar):
 def samla(klient):
     """Ger (alla nycklar finns alltid):
       os, core, supervisor   {version, version_latest, update_available, ...} eller None om anropet misslyckades
+      okanda_appar           [{namn, version, version_latest, update_available}] – appar vars slug inte matchar SLUG (visas som okända, aldrig tappade)
       appar                  [{slug, namn, version, version_latest, update_available, state, boot}]
       backuper               [{slug, namn, datum, typ, storlek_bytes, skyddad}] nyast först
       dagar_till_inaktuell   heltal eller None
       upplosning             {unhealthy: [..], unsupported: [..], problem: [{type, context, reference}]} eller None
       fel                    [{kalla: "/os/info", text: "HTTP 403"}]  – varje misslyckat anrop, aldrig tyst
     """
-    ut = {"os": None, "core": None, "supervisor": None, "appar": [], "backuper": [], "dagar_till_inaktuell": None, "upplosning": None, "fel": []}
+    ut = {"os": None, "core": None, "supervisor": None, "appar": [], "okanda_appar": [], "backuper": [], "dagar_till_inaktuell": None, "upplosning": None, "fel": []}
     if hasattr(klient, "ny_omgang"):
         klient.ny_omgang()
 
@@ -133,7 +134,10 @@ def samla(klient):
             ut["fel"].append({"kalla": "/supervisor/info", "text": "svaret har ingen lista 'addons' (Home Assistants Supervisor kan ha tagit bort den)"})
             lista = []
     for a in lista or []:
-        if not isinstance(a, dict) or not SLUG.match(str(a.get("slug", ""))):
+        if not isinstance(a, dict):
+            continue
+        if not SLUG.match(str(a.get("slug", ""))):   # ett id vi inte kan använda i en adress: tappas inte tyst, utan listas i okanda_appar (utan id)
+            ut["okanda_appar"].append({"namn": _s(a.get("name"), 80), "version": _s(a.get("version"), 40), "version_latest": _s(a.get("version_latest"), 40), "update_available": bool(a.get("update_available"))})
             continue
         slug = a["slug"]
         info = hamta(f"/addons/{slug}/info") or {}
