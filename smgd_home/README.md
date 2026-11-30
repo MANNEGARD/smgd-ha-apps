@@ -2,12 +2,12 @@
 
 En app för Home Assistant som samlar flera små delar i en och samma app. Det finns två delar:
 
-- **Rapportdelen** (på som standard) skickar maskinens status till en övervakningssida (för SMGD: SMGD Supervisor).
+- **Rapportdelen** (på som standard) skickar maskinens status till en övervakningssida (för SMGD: SMGD Supervisor), livevärden med sekundvisning medan sidan är öppen (`report.live`, på) och, om du slår på det (`report.allow_updates`, **av**; tillägg har ett eget val, `report.allow_addon_updates`, **av**), uppdaterar det som väntar efter ett ja på övervakningssidan.
 - **Åtkomstdelen** (**av som standard**) är en MCP-server som låter Claude Code läsa och, efter ditt ja i Claude Code, ändra i Home Assistant.
 
 Fler delar kan läggas bredvid utan att de andra skrivs om (se "Lägg till en tjänst").
 
-> **Rapportdelen har appens fulla behörighet.** Även när åtkomstdelen är av (standard) kör rapportdelen i samma app med `hassio_role: manager`, Home Assistants API och skrivrätt till `/config`. En bugg i rapportdelen har alltså samma räckvidd som åtkomstdelen.
+> **Rapportdelen har appens fulla behörighet.** Även när åtkomstdelen är av (standard) kör rapportdelen i samma app med `hassio_role: manager`, Home Assistants API och skrivrätt till `/config`. En bugg i rapportdelen har alltså samma räckvidd som åtkomstdelen. **Från 0.5.0 kan rapportdelen också uppdatera Core, Supervisor och OS (och, med ett eget val, tillägg) och ta säkerhetskopior mot Home Assistants Supervisor, men bara när `report.allow_updates` är på (standard av). Tillägg kräver dessutom `report.allow_addon_updates` (standard av): en tilläggsuppdatering är körbar kod.**
 >
 > **Läs "Behörigheter" innan du installerar.** Home Assistant ger behörigheter till hela appen, inte till en del av den. Appen ber därför om
 > åtkomstdelens behörigheter (Home Assistants Supervisor som manager, Home Assistants API, skrivrätt till konfigurationsmappen och en port) även
@@ -21,6 +21,8 @@ hanterare, inte SMGD Supervisor) och skickar en rapport i samma format som rappo
 Processor, minne, disk (datapartitionen), upptid, versioner av Home Assistant OS, Core och Home Assistants Supervisor,
 väntande uppdateringar (OS, Core, Supervisor, appar), senaste säkerhetskopia (tid och storlek), om Home Assistants
 Supervisor säger att systemet inte är friskt eller ostött, och appar som ska starta av sig själva men inte gör det.
+**Uppdateringslistan** har en post per väntande uppdatering i samma form som övriga maskiner (`ha-core`, `ha-supervisor`, `ha-os`, `ha-tillagg` med slug som id; nuvarande och ny version), så att SMGD Supervisor visar den med val och ignorering. Appen själv ingår inte (Home Assistant låter den inte uppdatera sig själv).
+**Livevärden** (`report.live`): processor, minne, disk-I/O och last varje sekund medan SMGD Supervisor är öppen (inte nät: appens nät är inte maskinens).
 **Valfritt** (`report.show_integrations`, av som standard): integrationer i Home Assistant som inte fungerar (bara tillstånd och domän, aldrig felorsaken).
 **Anmälningar:** åtkomstdelen skriver en post per ändring den gör; rapportdelen tar med dem (se "Anmälningar").
 
@@ -29,8 +31,8 @@ Supervisor säger att systemet inte är friskt eller ostött, och appar som ska 
 
 | Rad | Varför |
 |---|---|
-| `hassio_api: true` | Home Assistants Supervisor. Rapportdelen anropar bara skrivskyddade `…/info`-vägar (`/os/info`, `/core/info`, `/supervisor/info`, `/resolution/info`, `/backups/info`, `/addons/<app>/info`) och ändrar inget. |
-| `hassio_role: manager` | **Bara åtkomstdelen behöver den.** Med rollen kan appen hantera andra appar (starta, stoppa, uppdatera, ändra inställningar), skapa och återställa säkerhetskopior, uppdatera Core/OS/Supervisor och läsa värd, nät, loggar och hårdvara. Standardrollen räcker inte; `admin` är starkare än det som behövs. ANTAGANDE (inte provat): `manager` släpper igenom alla vägar åtkomstdelen använder; ger någon väg 403, höj till `admin`. En följd av rollen: Supervisor lämnar ut andra appars inställningar (kan innehålla lösenord) till appen. Rapportdelen läser inte dem. |
+| `hassio_api: true` | Home Assistants Supervisor. Rapportdelen anropar skrivskyddade `…/info`-vägar (`/os/info`, `/core/info`, `/supervisor/info`, `/resolution/info`, `/backups/info`, `/addons/<app>/info`) och, för att veta om rollen manager gäller, `GET /core/stats`. **Bara med `report.allow_updates` på** skriver den också: `POST /core/update`, `/supervisor/update`, `/os/update`, `/backups/new/partial` och `/backups/new/full`, och, **bara med `report.allow_addon_updates` på**, `POST /store/addons/<slug>/update` (se DOCS.md, "Uppdatera härifrån"). |
+| `hassio_role: manager` | **Bara åtkomstdelen behöver den.** Med rollen kan appen hantera andra appar (starta, stoppa, uppdatera, ändra inställningar), skapa och återställa säkerhetskopior, uppdatera Core/OS/Supervisor och läsa värd, nät, loggar och hårdvara. Standardrollen räcker inte; `admin` är starkare än det som behövs. Belagt i Supervisorns källkod (`api/middleware/security.py`, `ROLE_MANAGER`): `manager` släpper igenom alla vägar uppdateringarna använder. ANTAGANDE (inte provat mot en riktig Supervisor): detsamma gäller alla vägar åtkomstdelen använder; ger någon väg 403, höj till `admin`. En följd av rollen: Supervisor lämnar ut andra appars inställningar (kan innehålla lösenord) till appen. Rapportdelen läser inte dem. |
 | (om `manager`) | Genom `andra_api` kan åtkomstdelen, efter ditt ja i Claude Code och **utan någon extra flagga**, bland annat **installera och avinstallera andra appar, ändra mounts och registries (en registry-inloggning kan innehålla lösenord), starta om eller stänga av värden** och uppdatera Core/OS/Supervisor. Flaggorna (nedan) gäller bara backuper och radion. Bara appen åtkomstdelen själv kör i är skyddad. |
 | `homeassistant_api: true` | Home Assistant Core genom Supervisorns proxy (tillstånd, tjänster, register, mallar, konfigurationskontroll). **Ger i praktiken full styrrätt** (tjänster, lås, larm) åt den som styr åtkomstdelen. Rapportdelen använder den bara om `report.show_integrations` är `true`. |
 | `map: homeassistant_config` (läs och skriv, `/config`) | Åtkomstdelens filverktyg läser och skriver i Home Assistants konfigurationsmapp, **inklusive `secrets.yaml` i klartext**. |
@@ -52,6 +54,9 @@ Supervisor säger att systemet inte är friskt eller ostött, och appar som ska 
 | `machine_key` | Maskinens nyckel (lösenordsfält; visas aldrig i loggen) |
 | `interval_seconds` | 30–600, standard 60 |
 | `show_integrations` | Integrationer i fel i rapporten (standard `false`). Läses ur Home Assistant Core med WebSocket-kommandot `config_entries/get` genom Supervisorns proxy |
+| `live` | Livevärden med sekundvisning medan SMGD Supervisor är öppen (standard `true`; saknas fältet är det på) |
+| `allow_updates` | **"Uppdatera härifrån" för Core, Supervisor och OS (standard `false`; saknas fältet är det av).** På: SMGD Supervisor kan be appen uppdatera det som väntar (bara ett uttryckligt urval). Appen tar och kontrollerar en säkerhetskopia före Core och före OS (valbart i dialogen). Kräver rollen manager och SMGD Supervisor 1.1.0 eller senare. Se DOCS.md |
+| `allow_addon_updates` | **Tillägg härifrån (standard `false`; saknas fältet är det av).** En tilläggsuppdatering är körbar kod och har därför ett eget val (D-060, kompletterar D-053). Av: tilläggen kan inte väljas och ett uppdrag med ett tillägg vägras helt |
 
 Nyckeln sparas av Home Assistant i appens inställningar och **ingår därför i Home Assistants säkerhetskopior** (kryptera dem).
 En ny nyckel hämtas på övervakningssidan; skriv in den och starta om appen. Efter ett nekande (401) skickar appen inget mer
@@ -151,6 +156,6 @@ Home Assistant bygger avbilden själv (inget `image:` i `config.yaml`) ur `Docke
 Inget `apk`, inget `npm` och inga andra nedladdningar vid bygget. Appen öppnar ingen port om inte `access.enabled` är `true`.
 
 ## Vad som är provat
-Provat i Docker mot låtsasversioner av Home Assistants Supervisor och Core (skrivna efter dokumentationen) och en låtsasportal; rapporterna är också prövade mot den riktiga portalens schema. **Inte provat:** en riktig Home Assistant eller Supervisor,
+Provat i Docker mot låtsasversioner av Home Assistants Supervisor och Core (skrivna efter dokumentationen och Supervisorns källkod) och en låtsasportal; rapporterna är också prövade mot den riktiga portalens schema. Uppdateringarna och livevärdena är provade med riktiga HTTP-anrop mot en låtsas-Supervisor skriven efter källkoden (alla fyra slagen, urvalets kontroll, säkerhetskopian före Core och OS, att appen inte uppdaterar sig själv). **Inte provat:** en riktig Home Assistant eller Supervisor (alltså inte heller en riktig uppdatering av Core, Supervisor, OS eller ett tillägg, och inte att `backup: true` och den fulla säkerhetskopian fungerar där),
 Home Assistants egen byggkedja, att `hassio_role: manager` räcker, att källadressen bevaras av Dockers portar i Home Assistant OS (annars är `allowed_addresses` värdelös: se åtkomstdelens README §9), proxyvägen `ws://supervisor/core/websocket` för
 `show_integrations`, och Claude Code som klient.

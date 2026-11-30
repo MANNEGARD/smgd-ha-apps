@@ -24,6 +24,15 @@ configuration:
       show_integrations:
         name: Show integrations in error
         description: "Off by default. On: the report also includes Home Assistant integrations that are not working (read from Home Assistant Core through Home Assistants Supervisor; state and domain only, never the error reason)."
+      live:
+        name: Live values
+        description: "On by default. While SMGD Supervisor is open the app sends CPU, memory, disk I/O and load about once a second (no write access, nothing is stored). Network is not shown: the app's network is not the machine's."
+      allow_updates:
+        name: Update from here
+        description: "OFF by default. On: SMGD Supervisor can ask the app to update Core, Supervisor and OS (only what you choose there, and only what Home Assistant's Supervisor says is pending). A Home Assistant backup is taken before Core and a full backup before OS; the app checks them, and if they cannot be taken neither Core nor OS is updated. Apps have their own switch. Needs the manager role. SMGD Home never updates itself (Home Assistant does not allow it)."
+      allow_addon_updates:
+        name: Update apps from here
+        description: "OFF by default. An app update is executable code (an app can have its own privileges and run its own commands), so it has its own switch. On: apps are included in what SMGD Supervisor can ask the app to update (also requires Update from here). Off: apps are not offered and a request containing an app is refused entirely."
   access:
     name: Access for Claude Code
     description: "The access part: an MCP server that lets Claude Code read and, after your yes in Claude Code, change things in Home Assistant. OFF by default. The app's permissions apply to the whole app regardless (see DOCS). The flags make intent visible but do not replace reading what you approve; files are parsed with a YAML parser and the parsed tree is classified like an API call; executable code (shell_command, python_script, custom_components …) needs all three flags and cannot be reviewed; what Home Assistant runs by itself is not seen. The port is for the home network only."
