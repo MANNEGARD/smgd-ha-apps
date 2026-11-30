@@ -1,6 +1,6 @@
 # SMGD Home – dokumentation
 
-Appen har två delar: **rapportdelen** (på som standard, med livevärden på och "Uppdatera härifrån" av) och **åtkomstdelen** (av som standard).
+Appen har två delar: **rapportdelen** (på som standard, med livevärden på och "Uppdatera härifrån" av, för tillägg ett eget val, också av) och **åtkomstdelen** (av som standard).
 
 ## Säkerhet och behörigheter – läs först
 Home Assistant ger behörigheter till **hela appen**. SMGD Home ber därför om åtkomstdelens behörigheter hela tiden, även om du aldrig slår på åtkomstdelen:
@@ -11,7 +11,7 @@ Home Assistant ger behörigheter till **hela appen**. SMGD Home ber därför om 
 - **Port 8788** (bara när åtkomstdelen är på).
 
 **När åtkomstdelen är avstängd** (standard) gör appen bara det rapportdelen gör: läser skrivskyddade `…/info`-vägar hos Home Assistants Supervisor (och `GET /core/stats`, som bara visar att rollen manager gäller), skickar rapporten och livevärdena. Ingen port lyssnar,
-och inget hos Home Assistant Core anropas (om du inte slår på `report.show_integrations`). **Från 0.5.0 skriver rapportdelen mot Home Assistants Supervisor om du slår på `report.allow_updates`** (standard av, se "Uppdatera härifrån" nedan).
+och inget hos Home Assistant Core anropas (om du inte slår på `report.show_integrations`). **Från 0.5.0 skriver rapportdelen mot Home Assistants Supervisor om du slår på `report.allow_updates`** (standard av; tillägg kräver dessutom `report.allow_addon_updates`, eftersom en tilläggsuppdatering är körbar kod; se "Uppdatera härifrån" nedan).
 
 **När åtkomstdelen är på** kan den som har åtkomstnyckeln, från en tillåten adress, läsa i princip allt i Home Assistant (även hemligheter) och, efter ditt ja i Claude Code, ändra det: filer, tjänster, appar,
 säkerhetskopior och uppdateringar. Tänk på:
@@ -37,18 +37,24 @@ säkerhetskopior och uppdateringar. Tänk på:
 3. Spara och starta appen. Loggen säger "rapportdelen startad". Efter någon minut slutar maskinen vara tyst på övervakningssidan.
 4. Vill du se integrationer i fel på övervakningssidan: slå på **Visa integrationer i fel**.
 
-## Uppdatera härifrån (`report.allow_updates`, av som standard)
-SMGD Supervisor visar maskinens väntande uppdateringar (Home Assistant Core, Home Assistants Supervisor, OS och tilläggen) i samma lista som övriga maskiner, med val och ignorering. Slår du på **Uppdatera härifrån** kan en administratör på SMGD Supervisor be appen uppdatera det som väntar (knappen visas först då, och bara när Home Assistants Supervisor släpper igenom appens roll manager).
+## Uppdatera härifrån (`report.allow_updates` och `report.allow_addon_updates`, båda av som standard)
+**Kräver SMGD Supervisor 1.1.0 eller senare** (portalen måste känna sorterna `ha-core`, `ha-supervisor`, `ha-os` och `ha-tillagg` och dialogen för Home Assistant-maskinen). SMGD Supervisor visar maskinens väntande uppdateringar i samma lista som övriga maskiner, med val och ignorering. **Allt visas**: en uppdatering vars version har en konstig form visas med versionstexten som den är, en källa som inte gick att läsa (Core, Supervisor eller OS) får en egen rad "kunde inte läsas (orsak)", och det som inte kan uppdateras härifrån står kvar med orsaken under "Uppdateras inte härifrån" (oläsbar källa, tillägg när tilläggsvalet är av, appen själv).
 
-**Vad som kan hända, och inte.** Portalen skickar bara namnet på en åtgärd och ett urval av vad som ska uppdateras (sort och id), aldrig ett kommando, en adress eller en parameter. Appen läser själv på nytt vad som väntar, vägrar hela uppdraget om något valt inte väntar, och uppdaterar aldrig "allt" av ett felaktigt eller tomt urval. Den kan bara göra det en uppdatering gör; ingen kod, inga filer och inga inställningar skickas från portalen. Åtkomstdelen (Claude Code) har ingen väg hit, och körbar kod genom appen kräver fortfarande de tre bekräftelserna (D-053): uppdateringarna är Home Assistants egna och skapar eller ändrar ingen kod i appen. En som styr SMGD Supervisor (eller har maskinens nyckel) kan däremot starta uppdateringar av det som väntar: det är därför det är avstängt som standard.
+**Två val, två nivåer.**
+- `allow_updates` (av): **Core, Supervisor och OS** kan uppdateras härifrån. Knappen "Uppdatera alla" (eller "Uppdatera alla som visas" när listan är ofullständig) skickar ett urval med allt valbart; man kan också välja själv. Uppdatera-alla-knappen skickar aldrig "uppdatera-paket": exakt det som syns i dialogen uppdateras, aldrig något som inte syntes.
+- `allow_addon_updates` (av): **tillägg** kan också uppdateras härifrån. **En tilläggsuppdatering är körbar kod**: ett tillägg kan ha egna rättigheter (egen roll mot Supervisorn, åtkomst till enheter, egna kommandon vid start) och en ny version hämtar och kör ny kod. Därför har den ett eget val, enligt samma tanke som D-053 (körbar kod kräver särskilt medgivande); beslutet D-060 kompletterar D-053 för just uppdateringsknappen. Med valet av tas inga tillägg med i det som kan väljas, och ett uppdrag som innehåller ett tillägg vägras helt (aldrig delvis).
 
-**Ordning och säkerhetskopia.** Tillägg → Core → Supervisor → OS. Är OS med tas först en **full säkerhetskopia** (Supervisorns `POST /backups/new/full`; Supervisors API har ingen `backup`-parameter för OS), som appen väntar på och läser tillbaka. Är bara Core med används Supervisorns **eget val** `backup: true` (en delsäkerhetskopia av Core). Misslyckas säkerhetskopian uppdateras varken Core eller OS (tillägg och Supervisor uppdateras ändå). Tillägg uppdateras utan säkerhetskopia, eftersom en säkerhetskopia av ett tillägg kan vara gigabyte stor; vill du ha en, ta den i Home Assistant först.
+**Vad som kan hända, och inte.** Portalen skickar bara åtgärdsnamnet `uppdatera-valda`, ett urval av sort och id och valet om säkerhetskopia, aldrig ett kommando eller en adress. Appen läser själv på nytt vad som väntar och vägrar HELA uppdraget om något valt inte väntar, inte kan uppdateras härifrån eller om ett tillägg ingår utan eget val. `uppdatera-paket` vägras helt. Utgångstiden får vara högst 30 minuter fram. Åtkomstdelen (Claude Code) har ingen väg hit. En som styr SMGD Supervisor (eller har maskinens nyckel) kan däremot starta uppdateringar av det som väntar: därför är det avstängt som standard.
 
-**Resultatet.** Ett steg räknas som klart först när Home Assistants Supervisor visar den nya versionen. Appen rapporterar direkt när ett uppdrag börjar och när det är klart. Resultatet (vilka som uppdaterades och vilka inte, per post) syns på SMGD Supervisors kort och i åtgärdsloggen. **OS startas inte om**: en OS-uppdatering gäller först efter omstart och kortet säger det. Under en Core- eller Supervisor-uppdatering kan Home Assistant vara onåbart en stund. Stannar appen mitt i ett uppdrag rapporteras det som "avbröts" (aldrig som lyckat); kontrollera då i Home Assistant.
+**Säkerhetskopia (kryssrutan "Säkerhetskopiera innan uppdatering", ikryssad som standard).**
+- Ikryssad: före Core tar appen SJÄLV en säkerhetskopia av Home Assistant (`POST /backups/new/partial` med `homeassistant: true`), kräver att Supervisor svarar med en slug, läser tillbaka den och kontrollerar att Home Assistant ingår; först då uppdateras Core. Före OS tas en full säkerhetskopia (`POST /backups/new/full`) som kontrolleras på samma sätt (Home Assistant ska ingå; tillägg och mappar som saknas rapporteras, men bara att Home Assistant saknas stoppar). Misslyckas säkerhetskopian uppdateras inte Core respektive OS, och steget rapporteras som misslyckat med orsaken. (Supervisors eget `backup`-val för Core används inte: Supervisor uppdaterar Core även om dess säkerhetskopia misslyckas.) Tillägg som uppdateras tar Home Assistants eget `backup: true`; det kontrolleras inte av appen och kan ta tid för stora tillägg.
+- Ej ikryssad: ingen säkerhetskopia alls. Dialogen säger "Ingen säkerhetskopia tas. Går något fel finns ingen väg tillbaka härifrån." Valet följer med uppdraget; saknas det eller är det ogiltigt gäller ikryssad. Valet syns i åtgärdsloggen ("med/utan säkerhetskopia").
 
-**Appen själv.** SMGD Home kan inte uppdatera sig själv: Home Assistants Supervisor vägrar. Väntar en ny version av appen visas en info-anmälan; uppdatera den under Inställningar → Appar.
+**Ordning.** Säkerhetskopia → tillägg → Core → Supervisor → OS. Ett steg räknas som klart först när Home Assistants Supervisor visar den nya versionen. Appen rapporterar direkt när ett uppdrag börjar och när det är klart. **OS startas inte om**: en OS-uppdatering gäller först efter omstart och kortet säger det. Under en Core- eller Supervisor-uppdatering kan Home Assistant vara onåbart en stund. Stannar appen mitt i ett uppdrag rapporteras det som "avbröts" (aldrig som lyckat); kontrollera då i Home Assistant.
 
-**Gränser:** högst ett uppdrag i taget, fem i kön, tio per timme; uppdrag som gått ut körs inte; allt som görs loggas (utan hemligheter) och står i resultatet.
+**Appen själv.** SMGD Home kan inte uppdatera sig själv: Home Assistants Supervisor vägrar. Den står kvar i listan med orsaken; uppdatera den under Inställningar → Appar.
+
+**Gränser:** högst ett uppdrag i taget, fem i kön, tio per timme; uppdrag som gått ut (eller har för lång giltighet) körs inte; allt som görs loggas (utan hemligheter) och står i resultatet.
 
 ## Livevärden (`report.live`, på som standard)
 Medan SMGD Supervisor är öppen skickar appen ungefär varje sekund processor, minne, disk-I/O och last (maskinens `/proc`, inga kommandon, inget lagras, ingen skrivrätt). När ingen tittar vilar appen med en väntande förfrågan mot portalen. Nät visas inte: appens nät är containerns, inte maskinens. Slå av med `report.live: false`.

@@ -6,7 +6,8 @@ Inställningarna ligger i gruppen "report" i appens inställningar (/data/option
   enabled, portal_url, report_path (standard /api/supervisor/rapport), machine_name, machine_key (lösenordsfält), interval_seconds,
   show_integrations (standard false: läser integrationer i fel ur Home Assistant Core, se ha_core.py)
   live (standard true: livevärden med sekundvisning medan SMGD Supervisor är öppen, se ha_live.py)
-  allow_updates (standard false: "Uppdatera härifrån", se ha_uppdatering.py; kräver rollen manager)
+  allow_updates (standard false: "Uppdatera härifrån" för Core, Supervisor och OS, se ha_uppdatering.py; kräver rollen manager)
+  allow_addon_updates (standard false: tillägg härifrån; en tilläggsuppdatering är körbar kod och har ett eget val)
 Anmälningar (rapportens "anmalningar") läses ur filerna i /data/anmalningar/ som andra delar av appen (åtkomstdelen) lägger där, se anmalningar_ur_katalog().
 Nyckeln läses ur filen, hålls bara i minnet och i Authorization-huvudet, skrivs aldrig ut och loggas aldrig.
 """
@@ -204,16 +205,12 @@ def tjanster_av(ha):
     return ut
 
 
-def uppdateringar_av(ha, sjalv=None):
+def uppdateringar_av(ha, sjalv=None, tillagg_med=False):
     """Samma form som rapportörens (README §10b): en lista med en post per väntande uppdatering, {typ, id, namn, fran, till}, för Core, Supervisor, OS och tilläggen, så att SMGD Supervisors
-    generiska kort visar den med val och ignorering. paket_vantande är antalet i listan (portalens kort räknar med det), `appar` är tom (annars visas samma sak två gånger).
-    Appen själv ingår inte (Home Assistant låter den inte uppdatera sig själv: se ha_uppdatering.py) och får en info-anmälan i stället."""
-    lista, kapad, _ = HU.lista_ur_ha(ha, sjalv)
-    ut = {"paket_vantande": len(lista) if lista is not None else None, "omstart_kravs": HU.omstart_kravs(ha), "appar": []}
-    if lista is not None:   # inget alls läsbart: ingen lista (portalen faller då tillbaka på "uppdatera alla" och säger det)
-        ut["lista"] = lista
-        ut["lista_kapad"] = kapad
-    return ut
+    generiska kort visar den med val och ignorering. ALLT visas: poster som inte kan uppdateras härifrån (oläsbar källa, tillägg utan eget val, appen själv) har `ej` med orsaken och står kvar.
+    paket_vantande är antalet väntande (oläsbara källor räknas inte), `appar` är tom (annars visas samma sak två gånger)."""
+    lista, kapad, _ = HU.lista_ur_ha(ha, sjalv, tillagg_med)
+    return {"paket_vantande": sum(1 for p in lista if not p.get("_olasbar")), "omstart_kravs": HU.omstart_kravs(ha), "appar": [], "lista": HU.utan_interna(lista), "lista_kapad": kapad}
 
 
 def integrationer_av(klient):
@@ -269,9 +266,7 @@ def samla_rapport(c, klient, namn, alt=None):
         tj += integrationer_av(klient)
     ctx = DRIFT["ctx"]
     sjalv = ctx.sjalv() if ctx else None
-    _, _, sjalv_vantar = HU.lista_ur_ha(ha, sjalv)
-    if sjalv_vantar:
-        anm.append({"niva": "info", "text": R.kapa(f"SMGD Home {sjalv_vantar[1]} väntar (kör {sjalv_vantar[0]}). Home Assistant tillåter inte att en app uppdaterar sig själv: uppdatera den under Inställningar → Appar.", 500)})
+    tillagg_med = alt.get("allow_addon_updates") is True
     atg, paslagna = None, []
     if ctx:
         tillat = alt.get("allow_updates") is True
@@ -287,7 +282,7 @@ def samla_rapport(c, klient, namn, alt=None):
         "version": 1, "maskin": namn, "tid": R.iso(time.time()), "rapportor": R.kapa(RAPPORTOR, 64),
         "matvarden": mv, "tjanster": tj[:R.MAX_TJANSTER],
         "backuper": backuper_av(ha, not any(f["kalla"] == "/backups/info" for f in ha["fel"])),
-        "uppdateringar": uppdateringar_av(ha, sjalv), "virtuella_maskiner": [], "anmalningar": anm[:R.MAX_ANMALNINGAR],
+        "uppdateringar": uppdateringar_av(ha, sjalv, tillagg_med), "virtuella_maskiner": [], "anmalningar": anm[:R.MAX_ANMALNINGAR],
         "live": live_igang(alt), "atgarder": atg,
     }
 
@@ -323,7 +318,7 @@ def ta_emot_uppdrag(rå):
 def starta_tradar():
     """Uppdragstråden (kör kontrollerade uppdrag ett i taget) och livetråden. Båda är daemon-trådar: huvudtråden rapporterar vidare medan de arbetar.
     Går uppdragskatalogen inte att använda startar bara livetråden; då rapporteras inga åtgärder som påslagna (se samla_rapport)."""
-    ctx = HU.Ctx(tillat=lambda: las_alternativ().get("allow_updates") is True)
+    ctx = HU.Ctx(tillat=lambda: las_alternativ().get("allow_updates") is True, tillat_tillagg=lambda: las_alternativ().get("allow_addon_updates") is True)
     DRIFT["ctx"] = ctx
     try:
         HU.atgard_katalog(ATGARD)

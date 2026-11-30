@@ -2,8 +2,11 @@
 
 Samma modell som rapportören på övriga maskiner (nuc/rapport/README.md §10 och §10b): portalen skickar bara NAMNET på en åtgärd, ett id och (för `uppdatera-valda`) ett urval av
 {typ, id}. Aldrig ett kommando, en adress eller en parameter. Maskinen (den här filen) kontrollerar allt själv och litar inte på uppdraget:
-  * `uppdatera-paket` betyder ALLTID och BARA "alla väntande" och tar aldrig ett urval; `uppdatera-valda` kräver ett giltigt, icke-tomt urval. Ett uppdrag där det inte stämmer
-    ignoreras helt (aldrig "alla"). Ett ogiltigt urval blir aldrig "uppdatera allt".
+  * Bara `uppdatera-valda` med ett uttryckligt, giltigt, icke-tomt urval godtas. `uppdatera-paket` ("alla") vägras helt för en Home Assistant-maskin och rapporteras aldrig som påslagen.
+    Ett uppdrag där åtgärdsnamn och urval inte hör ihop ignoreras helt. Ett ogiltigt urval blir aldrig "uppdatera allt".
+  * Tillägg: en tilläggsuppdatering är körbar kod, så den har ett EGET val, report.allow_addon_updates (av som standard; D-060, kompletterar D-053). Av: tilläggen tas inte med i listan
+    (portalen erbjuder dem inte) och ett uppdrag som innehåller ett tillägg vägras helt. Core, Supervisor och OS styrs av report.allow_updates.
+  * Utgångstiden får vara högst 30 minuter fram (som Debian-tjänsten).
   * Varje valt id ska stå i appens EGEN lista över väntande uppdateringar i körögonblicket (läst på nytt ur Home Assistants Supervisor, inte ur rapporten eller uppdraget).
     Ett id som inte stämmer vägrar HELA uppdraget: ett val från en bild som blivit gammal ska inte köras till hälften.
   * Ett uppdrag körs högst en gång (markör med O_EXCL i /data/atgard/gjort/ innan något görs) och bara om det inte gått ut.
@@ -12,14 +15,17 @@ Samma modell som rapportören på övriga maskiner (nuc/rapport/README.md §10 o
 Sorterna (portalens UPPD_SORTER i server/rapport-schema.ts): ha-core (id core), ha-os (id os), ha-supervisor (id supervisor), ha-tillagg (id = tilläggets slug).
 
 Hur varje slag uppdateras (belagt i Home Assistants Supervisors källkod, main 2026-11-30: supervisor/api/{homeassistant,os,supervisor,store,backups,jobs}.py):
-  * Tillägg:   POST /store/addons/<slug>/update   (kropp {} – api_validate läser request.json, en tom kropp ger fel). Tar emot "backup" (delsäkerhetskopia av just det tillägget);
-               används INTE: ett tillägg kan ha gigabyte data (databaser, media) och en säkerhetskopia av varje blev en dyr överraskning. Går bara när tillägget inte är appen själv.
-  * Core:      POST /core/update   {"backup": true}   – Supervisorns eget val: en delsäkerhetskopia av Core (do_backup_partial, homeassistant=True) tas först, och misslyckas den
-               uppdateras inte Core. Anropet väntar tills allt är klart.
+  * Tillägg:   POST /store/addons/<slug>/update   (kropp alltid JSON – api_validate läser request.json), bara med report.allow_addon_updates. Med ägarens val "säkerhetskopiera" skickas
+               Supervisorns eget {"backup": true} (delsäkerhetskopia av just det tillägget; kontrolleras INTE av appen, och kan ta tid för stora tillägg). Går inte för appen själv.
+  * Valet "sakerhetskopia" (true/false) följer med uppdraget; saknas det eller är det ogiltigt gäller true. false = ingen säkerhetskopia alls.
+  * Core:      POST /core/update {}  – UTAN backup-valet: Supervisorns `update(backup=True)` anropar do_backup_partial utan att kolla resultatet och backups/manager.py fångar felet, så Core
+               uppdateras även om säkerhetskopian misslyckas. Appen tar därför säkerhetskopian SJÄLV: POST /backups/new/partial {homeassistant: true}, kräver en slug, läser tillbaka
+               GET /backups/<slug>/info och kräver att Home Assistant ingår. Först då uppdateras Core.
   * Supervisor: POST /supervisor/update  {}  – ingen backup-parameter finns. Supervisor startar om sig själv: anslutningen kan falla, och då avgör bara att /supervisor/info visar den nya versionen.
   * OS:        POST /os/update   {}   – ingen backup-parameter finns. Därför tas en FULL säkerhetskopia först: POST /backups/new/full (väntar tills den är klar och svarar med slug;
                bekräftas sedan med GET /backups/<slug>/info). OS-uppdateringen läggs i den inaktiva boot-platsen och gäller först efter en omstart (version_pending): maskinen startas INTE om.
-               Är OS med i uppdraget gäller den fulla säkerhetskopian även Core (Core får då ingen egen delsäkerhetskopia). Misslyckas säkerhetskopian uppdateras varken Core eller OS.
+               Den fulla säkerhetskopian kontrolleras (Home Assistant ska ingå; tillägg och mappar som saknas rapporteras) och gäller även Core (Core får då ingen egen). Misslyckas den
+               eller saknar Home Assistant uppdateras varken Core eller OS.
   * Appen själv: Supervisor vägrar ("App <slug> can't update itself!", APIForbidden i api/store.py). Den tas därför aldrig med i listan eller i ett uppdrag; i stället kommer en
                info-anmälan om att den väntar och hur den uppdateras för hand. (Beställarens önskan "uppdatera SMGD Home sist och rapportera 'påbörjad' före" går inte att uppfylla.)
 Ordning: säkerhetskopia (om OS) → tillägg → Core → Supervisor → OS. Ett steg räknas som uppdaterat FÖRST när Home Assistants Supervisor visar den nya versionen (info-vägen läses på nytt).
@@ -44,7 +50,6 @@ FASTA_ID = {"ha-core": "core", "ha-os": "os", "ha-supervisor": "supervisor"}
 SORT_NAMN = {"ha-core": "Home Assistant Core", "ha-os": "Home Assistant OS", "ha-supervisor": "Home Assistants Supervisor"}
 ORDNING = {"ha-tillagg": 0, "ha-core": 1, "ha-supervisor": 2, "ha-os": 3}
 TILLAGG_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{1,63}$")          # som portalens UPPD_SORTER["ha-tillagg"].id
-VERSION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+~-]{0,63}$")            # som portalens version för Home Assistant-sorterna
 UPPDRAG_ID = re.compile(r"^[A-Za-z0-9_-]{22}$")
 ATGARDSNAMN = ("uppdatera-paket", "uppdatera-valda")
 MAX_POSTER = 300
@@ -63,43 +68,54 @@ def id_ok(typ, id_):
     return typ == "ha-tillagg" and isinstance(id_, str) and bool(TILLAGG_ID.fullmatch(id_))
 
 
-def _ver(v):
-    return v if isinstance(v, str) and VERSION.fullmatch(v) else None
+def _vtext(v):
+    """Versionen som text: som den är, utan styrtecken och högst 64 tecken. Ingen form kasseras (en post får aldrig tappas för att versionen ser konstig ut)."""
+    t = R.kapa(v, 64) if isinstance(v, (str, int, float)) and not isinstance(v, bool) else ""
+    return t or "okänd"
 
 
-# ---------- listan över väntande uppdateringar (rapportens uppdateringar.lista) ----------
-def lista_ur_ha(ha, sjalv=None):
-    """(lista, kapad, sjalv_vantar) ur HA.samla(). lista är None när inget alls gick att läsa (då skickas ingen lista). Posterna:
-    {typ, id, namn, fran, till} i den ordning de uppdateras: Core, Supervisor, OS, sedan tilläggen efter namn. kapad = listan är inte fullständig (en källa saknas,
-    en version hade en form portalen inte tar, eller för många poster): då kan inget urval göras. sjalv_vantar = (fran, till) om appen själv har en uppdatering (tas inte med)."""
-    if ha["os"] is None and ha["core"] is None and ha["supervisor"] is None:
-        return None, False, None
-    kapad = ha["core"] is None or ha["supervisor"] is None   # Core och Supervisor finns alltid; saknas en är listan ofullständig (OS saknas på en installation utan Home Assistant OS)
+EJ_TILLAGG = "uppdatering av tillägg härifrån är avstängd (en tilläggsuppdatering är körbar kod och har ett eget val): slå på report.allow_addon_updates i appen, eller uppdatera i Home Assistant"
+EJ_SJALV = "SMGD Home kan inte uppdatera sig själv (Home Assistant tillåter inte att en app gör det): uppdatera den under Inställningar → Appar"
+
+
+def lista_ur_ha(ha, sjalv=None, tillagg_med=True):
+    """(lista, kapad, sjalv_vantar) ur HA.samla(). ALLT som väntar eller inte gick att läsa står i listan; ingenting filtreras bort tyst. Posterna: {typ, id, namn, fran, till}
+    i den ordning de uppdateras (Core, Supervisor, OS, sedan tilläggen efter namn), och de som inte kan uppdateras härifrån har dessutom `ej` (orsaken, ren text):
+      * en källa som inte gick att läsa (/core/info, /supervisor/info, /os/info): en rad med versionerna 'okänd' och orsaken (`_olasbar`: räknas inte som väntande),
+      * tillägg när report.allow_addon_updates är av (tillagg_med=False),
+      * appen själv (Home Assistant vägrar att en app uppdaterar sig själv).
+    Versioner visas som de är (_vtext). Nycklar som börjar med _ är interna (de riktiga versionerna för bekräftelsen, och _olasbar) och rapporteras inte (uppdateringar_av).
+    kapad = bara om listan kapats vid 300 poster. sjalv_vantar = (fran, till) om appen själv har en uppdatering."""
+    fel_av = {f["kalla"]: f["text"] for f in ha["fel"]}
     ut = []
-    for typ, d in (("ha-core", ha["core"]), ("ha-supervisor", ha["supervisor"]), ("ha-os", ha["os"])):
-        if d and d.get("update_available") is True:
-            fran, till = _ver(d.get("version")), _ver(d.get("version_latest"))
-            if fran and till:
-                ut.append({"typ": typ, "id": FASTA_ID[typ], "namn": SORT_NAMN[typ], "fran": fran, "till": till})
-            else:
-                kapad = True
+    for typ, d, kalla in (("ha-core", ha["core"], "/core/info"), ("ha-supervisor", ha["supervisor"], "/supervisor/info"), ("ha-os", ha["os"], "/os/info")):
+        if d is None:
+            ut.append({"typ": typ, "id": FASTA_ID[typ], "namn": SORT_NAMN[typ], "fran": "okänd", "till": "okänd", "ej": R.kapa(f"kunde inte läsas ({fel_av.get(kalla, 'okänt fel')})", 200), "_olasbar": True})
+        elif d.get("update_available") is True:
+            ut.append({"typ": typ, "id": FASTA_ID[typ], "namn": SORT_NAMN[typ], "fran": _vtext(d.get("version")), "till": _vtext(d.get("version_latest")),
+                       "_fran": str(d.get("version") or ""), "_till": str(d.get("version_latest") or "")})
     tillagg, sjalv_vantar = [], None
     for a in ha["appar"]:
-        if not a.get("update_available"):
+        if not a.get("update_available") or not TILLAGG_ID.fullmatch(a["slug"]):
             continue
-        fran, till = _ver(a.get("version")), _ver(a.get("version_latest"))
-        if (a["slug"] == sjalv) if sjalv else a["slug"].endswith("_smgd_home"):   # utan känd slug: appens slug är <förrådets hash>_smgd_home
+        ar_sjalv = (a["slug"] == sjalv) if sjalv else a["slug"].endswith("_smgd_home")   # utan känd slug: appens slug är <förrådets hash>_smgd_home
+        post = {"typ": "ha-tillagg", "id": a["slug"], "namn": R.kapa(a.get("namn") or a["slug"], 80), "fran": _vtext(a.get("version")), "till": _vtext(a.get("version_latest")),
+                "_fran": str(a.get("version") or ""), "_till": str(a.get("version_latest") or "")}
+        if ar_sjalv:
             sjalv_vantar = (a.get("version") or "okänd", a.get("version_latest") or "okänd")
-            continue
-        if not (fran and till and TILLAGG_ID.fullmatch(a["slug"])):
-            kapad = True
-            continue
-        tillagg.append({"typ": "ha-tillagg", "id": a["slug"], "namn": R.kapa(a.get("namn") or a["slug"], 80), "fran": fran, "till": till})
+            post["ej"] = EJ_SJALV
+        elif not tillagg_med:
+            post["ej"] = EJ_TILLAGG
+        tillagg.append(post)
     tillagg.sort(key=lambda p: (p["namn"].lower(), p["id"]))
     ut += tillagg
-    if len(ut) > MAX_POSTER:
-        ut, kapad = ut[:MAX_POSTER], True
-    return ut, kapad, sjalv_vantar
+    kapad = len(ut) > MAX_POSTER
+    return ut[:MAX_POSTER], kapad, sjalv_vantar
+
+
+def utan_interna(lista):
+    """Posterna som de rapporteras: utan interna nycklar (_…)."""
+    return [{k: v for k, v in p.items() if not k.startswith("_")} for p in lista]
 
 
 def omstart_kravs(ha):
@@ -149,7 +165,7 @@ class SkrivKlient:
 
 # ---------- uppdraget: form och kontroll ----------
 def tolka_uppdrag(u):
-    """Ett uppdrag ur portalens svar -> {id, namn, utgar, urval|None} eller None. Fail closed: bara id, namn, utgar och urval läses; allt annat kastas."""
+    """Ett uppdrag ur portalens svar -> {id, namn, utgar, urval|None, sakerhetskopia} eller None. Fail closed: bara id, namn, utgar, urval och sakerhetskopia läses; allt annat kastas."""
     if not isinstance(u, dict):
         return None
     id_, namn, utgar = u.get("id"), u.get("namn"), R.iso_ur_text(u.get("utgar"))
@@ -165,7 +181,9 @@ def tolka_uppdrag(u):
         if len({(x["typ"], x["id"]) for x in v}) != len(v):
             return None
         urval = [{"typ": x["typ"], "id": x["id"]} for x in v]
-    return {"id": id_, "namn": namn, "utgar": utgar, "urval": urval}
+    sk = u.get("sakerhetskopia")
+    sk = sk if isinstance(sk, bool) else True   # saknas fältet eller är det ogiltigt gäller säkerhetskopia (säker standard), aldrig "ingen"
+    return {"id": id_, "namn": namn, "utgar": utgar, "urval": urval, "sakerhetskopia": sk}
 
 
 # ---------- filerna (/data/atgard): markörer, pågående, resultat ----------
@@ -307,10 +325,11 @@ def atgarder_rapport(kat, paslagna, nu=None):
 class Ctx:
     """Det en körning behöver utifrån: läsklient, skrivklient, om åtgärderna är påslagna, appens egen slug och tid. Prov byter ut delarna."""
 
-    def __init__(self, las=None, skriv=None, tillat=lambda: False, sjalv=None, sov=time.sleep, nu=time.time):
+    def __init__(self, las=None, skriv=None, tillat=lambda: False, sjalv=None, sov=time.sleep, nu=time.time, tillat_tillagg=lambda: False):
         self.las = las or HA.SupervisorKlient(total_tidsgrans=10 ** 9)
         self.skriv = skriv or SkrivKlient()
         self.tillat = tillat
+        self.tillat_tillagg = tillat_tillagg   # report.allow_addon_updates: en tilläggsuppdatering är körbar kod och har ett eget val
         self._sjalv = sjalv
         self.sov = sov
         self.nu = nu
@@ -344,8 +363,9 @@ def roll_ok(las):
 
 
 def paslagna_atgarder(tillat, las):
-    """['uppdatera-paket', 'uppdatera-valda'] när ägaren slagit på det OCH Home Assistants Supervisor släpper igenom rollen manager; annars tom lista (inga knappar på Supervisor)."""
-    return list(ATGARDSNAMN) if tillat and roll_ok(las) else []
+    """['uppdatera-valda'] när ägaren slagit på det OCH Home Assistants Supervisor släpper igenom rollen manager; annars tom lista (inga knappar på Supervisor).
+    `uppdatera-paket` ("alla") rapporteras aldrig för en Home Assistant-maskin: den vägras av appen, bara ett uttryckligt urval godtas."""
+    return ["uppdatera-valda"] if tillat and roll_ok(las) else []
 
 
 def _refusera(u, text, ej=()):
@@ -357,53 +377,74 @@ def _nyast(d, till):
     return d is not None and (d.get("version") == till or d.get("version_pending") == till)
 
 
-def planera(u, ha, sjalv):
-    """(plan, fel). plan = posterna i uppdateringsordning. fel = text om uppdraget ska vägras helt."""
-    lista, _kapad, _ = lista_ur_ha(ha, sjalv)
-    if lista is None:
-        return None, "Home Assistants Supervisor går inte att läsa just nu, så vad som väntar är okänt. Inget uppdaterades."
+def planera(u, ha, sjalv, tillagg_med=False):
+    """(plan, fel). plan = posterna i uppdateringsordning. fel = text om uppdraget ska vägras helt. Bara det som står i appens egen nyläsning och går att uppdatera härifrån kan väljas;
+    ett val av en post med `ej` (oläsbar källa, tillägg utan eget val, appen själv) vägrar hela uppdraget med orsaken."""
+    lista, _kapad, _ = lista_ur_ha(ha, sjalv, tillagg_med)
     egna = {(p["typ"], p["id"]): p for p in lista}
-    if u["namn"] == "uppdatera-valda":
-        saknas = [x["id"] for x in u["urval"] if (x["typ"], x["id"]) not in egna]
-        if saknas:
-            return None, ("Det här väntar inte längre enligt Home Assistants Supervisor (en gammal bild på sidan?): " + ", ".join(saknas[:5])
-                          + (" …" if len(saknas) > 5 else "") + ". Hela uppdraget vägrades; inget uppdaterades. Ladda om sidan.")
-        plan = [egna[(x["typ"], x["id"])] for x in u["urval"]]
-    else:
-        plan = list(lista)
+    saknas = [x["id"] for x in (u["urval"] or []) if (x["typ"], x["id"]) not in egna]
+    if saknas:
+        return None, ("Det här väntar inte längre enligt Home Assistants Supervisor (en gammal bild på sidan?): " + ", ".join(saknas[:5])
+                      + (" …" if len(saknas) > 5 else "") + ". Hela uppdraget vägrades; inget uppdaterades. Ladda om sidan.")
+    ej = [egna[(x["typ"], x["id"])] for x in (u["urval"] or []) if egna[(x["typ"], x["id"])].get("ej")]
+    if ej:
+        return None, ("Det här kan inte uppdateras härifrån: " + "; ".join(f"{p['namn']}: {p['ej']}" for p in ej[:3]) + ". Hela uppdraget vägrades; inget uppdaterades.")
+    plan = [egna[(x["typ"], x["id"])] for x in (u["urval"] or [])]
     plan.sort(key=lambda p: (ORDNING[p["typ"]], p["id"]))
     return plan, None
 
 
-def _ta_backup(ctx, rader):
-    """Full säkerhetskopia före OS: väntar tills Supervisor säger klart (anropet blockerar), kräver en slug och läser tillbaka den. Sant bara när den finns."""
-    namn = "SMGD Home före uppdatering " + datetime.fromtimestamp(ctx.nu(), timezone.utc).strftime("%Y-%m-%d %H:%M")
-    rader.append("Full säkerhetskopia före OS-uppdateringen …")
-    status, d, text = ctx.skriv.post("/backups/new/full", {"name": namn}, LANG_ANROP_S)
+FULL_MAPPAR = ("ssl", "share", "media", "addons/local")   # mapparna en full säkerhetskopia ska ha (homeassistant = Home Assistants konfiguration ingår som hemma-flaggan)
+
+
+def _ta_backup(ctx, rader, full, installerade=()):
+    """Säkerhetskopia före Core eller OS, tagen och KONTROLLERAD av appen själv (Supervisors Core-uppdatering tittar inte på om dess egen säkerhetskopia lyckades: backups/manager.py
+    fångar felet och Core uppdateras ändå). full=True (OS ingår): POST /backups/new/full; annars (bara Core): POST /backups/new/partial {homeassistant: true}. Anropet blockerar tills
+    Supervisorn är klar och ska svara med en slug; den läses sedan tillbaka (GET /backups/<slug>/info) och Home Assistant ska ingå (homeassistant = en version, inte tom).
+    En full säkerhetskopia ska dessutom ha alla installerade tillägg och mapparna: det som saknas loggas och rapporteras men stoppar inte (bara att Home Assistant saknas stoppar).
+    Sant bara när säkerhetskopian finns och har Home Assistant."""
+    tid = datetime.fromtimestamp(ctx.nu(), timezone.utc).strftime("%Y-%m-%d %H:%M")
+    if full:
+        rader.append("Full säkerhetskopia före OS-uppdateringen …")
+        status, d, text = ctx.skriv.post("/backups/new/full", {"name": "SMGD Home före uppdatering " + tid}, LANG_ANROP_S)
+    else:
+        rader.append("Säkerhetskopia av Home Assistant före Core-uppdateringen …")
+        status, d, text = ctx.skriv.post("/backups/new/partial", {"name": "SMGD Home före Core-uppdatering " + tid, "homeassistant": True}, LANG_ANROP_S)
     slug = d.get("slug") if d else None
+    vad = "varken Core eller OS uppdateras" if full else "Core uppdateras inte"
     if status != 200 or not isinstance(slug, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", slug):
-        rader.append(f"Säkerhetskopian misslyckades ({text or 'inget svar'}): varken Core eller OS uppdateras.")
+        rader.append(f"Säkerhetskopian misslyckades ({text or 'inget svar'}): {vad}.")
         return False
     info = ctx.info(f"/backups/{slug}/info")
     if not info or info.get("slug") != slug:
-        rader.append("Säkerhetskopian kunde inte bekräftas i Home Assistants Supervisor: varken Core eller OS uppdateras.")
+        rader.append(f"Säkerhetskopian kunde inte bekräftas i Home Assistants Supervisor: {vad}.")
         return False
-    rader.append(f"Säkerhetskopia klar och bekräftad ({slug[:8]}).")
+    if not info.get("homeassistant"):
+        rader.append(f"Säkerhetskopian blev klar men innehåller inte Home Assistant: {vad}.")
+        return False
+    if full:
+        har = {a.get("slug") for a in (info.get("addons") or info.get("apps") or []) if isinstance(a, dict)}
+        saknas_t = sorted(set(installerade) - har)
+        saknas_m = [m for m in FULL_MAPPAR if m not in (info.get("folders") or [])]
+        if saknas_t or saknas_m:
+            rader.append("Varning: säkerhetskopian saknar " + "; ".join(x for x in (("tillägg: " + ", ".join(saknas_t[:10])) if saknas_t else "", ("mappar: " + ", ".join(saknas_m)) if saknas_m else "") if x) + ".")
+            logga("varning", f"säkerhetskopian {slug[:8]} saknar {len(saknas_t)} tillägg och {len(saknas_m)} mappar")
+    rader.append(f"Säkerhetskopia klar och bekräftad ({slug[:8]}), med Home Assistant.")
     return True
 
 
-def _steg(ctx, p, core_backup):
+def _steg(ctx, p, med_sk=True):
     """Uppdaterar en post. (lyckat, text). Lyckat bara när Home Assistants Supervisor sedan visar den nya versionen."""
-    typ, id_, fran, till = p["typ"], p["id"], p["fran"], p["till"]
-    namn = f"{p['namn']} {fran} → {till}"
+    typ, id_, fran, till = p["typ"], p["id"], p.get("_fran", p["fran"]), p.get("_till", p["till"])
+    namn = f"{p['namn']} {p['fran']} → {p['till']}"
     if typ == "ha-tillagg":
-        status, _d, text = ctx.skriv.post(f"/store/addons/{id_}/update", {}, LANG_ANROP_S)
+        status, _d, text = ctx.skriv.post(f"/store/addons/{id_}/update", {"backup": True} if med_sk else {}, LANG_ANROP_S)
         if status != 200:
             return False, f"{namn}: misslyckades ({text})"
         d = ctx.info(f"/addons/{id_}/info")
         return (True, f"{namn}: klar") if d is not None and (d.get("version") == till or (d.get("version") != fran and d.get("update_available") is False)) else (False, f"{namn}: Supervisor sa ok men visar inte den nya versionen")
     if typ == "ha-core":
-        status, _d, text = ctx.skriv.post("/core/update", {"backup": True} if core_backup else {}, LANG_ANROP_S)
+        status, _d, text = ctx.skriv.post("/core/update", {}, LANG_ANROP_S)
         if status != 200:
             return False, f"{namn}: misslyckades ({text})"
         return (True, f"{namn}: klar") if _nyast(ctx.info("/core/info"), till) else (False, f"{namn}: Supervisor sa ok men visar inte den nya versionen")
@@ -425,14 +466,31 @@ def _steg(ctx, p, core_backup):
         ctx.sov(5)
 
 
+MAX_UTGAR_S = 1800   # som Debian-tjänsten (smgd-atgard.py): ett uppdrag som gäller längre än 30 minuter framåt är fel
+
+
+def utgangsfel(u, nu):
+    """Text om uppdraget har gått ut eller har en utgångstid för långt fram (över 30 minuter), annars None."""
+    t = datetime.fromisoformat(u["utgar"].replace("Z", "+00:00")).timestamp()
+    if t < nu:
+        return "Uppdraget hade gått ut innan appen hann börja."
+    if t > nu + MAX_UTGAR_S:
+        return "Uppdragets utgångstid ligger mer än 30 minuter fram: ett sådant uppdrag godtas inte."
+    return None
+
+
 def kor_uppdrag(u, ctx):
     """Utför ett kontrollerat uppdrag. Ger resultatet: {id, namn, lage, paket, omstart_kravs, uppgraderade, ej, rader}. Kastar aldrig (fel blir lage fel)."""
     if not ctx.tillat():
         return _refusera(u, "Uppdatera härifrån är avstängt i appens inställningar (report.allow_updates). Inget uppdaterades.")
-    if R.iso_ur_text(u["utgar"]) and datetime.fromisoformat(u["utgar"].replace("Z", "+00:00")).timestamp() < ctx.nu():
-        return _refusera(u, "Uppdraget hade gått ut innan appen hann börja. Inget uppdaterades.")
+    if u["namn"] == "uppdatera-paket":
+        return _refusera(u, "Appen tar inte emot 'uppdatera alla' (uppdatera-paket) för en Home Assistant-maskin: bara ett uttryckligt urval (uppdatera-valda). Inget uppdaterades.")
+    fel_tid = utgangsfel(u, ctx.nu())
+    if fel_tid:
+        return _refusera(u, fel_tid + " Inget uppdaterades.")
     ha = HA.samla(ctx.las)
-    plan, fel = planera(u, ha, ctx.sjalv())
+    tillagg_med = bool(ctx.tillat_tillagg())
+    plan, fel = planera(u, ha, ctx.sjalv(), tillagg_med)
     if fel:
         return _refusera(u, fel, [x["id"] for x in (u["urval"] or [])])
     if not plan:
@@ -440,10 +498,12 @@ def kor_uppdrag(u, ctx):
     rader, upp, ej = [], [], []
     har_os = any(p["typ"] == "ha-os" for p in plan)
     har_core = any(p["typ"] == "ha-core" for p in plan)
-    backup_ok = _ta_backup(ctx, rader) if har_os else True
-    core_backup = har_core and not har_os
-    if core_backup:
-        rader.append("Core: en delsäkerhetskopia av Core tas först (Supervisorns eget val); misslyckas den uppdateras inte Core.")
+    med_sk = u["sakerhetskopia"]
+    if med_sk:
+        backup_ok = _ta_backup(ctx, rader, True, [a["slug"] for a in ha["appar"]]) if har_os else (_ta_backup(ctx, rader, False) if har_core else True)
+    else:
+        backup_ok = True
+        rader.append("Ingen säkerhetskopia togs (ägarens val).")
     omstart = False
     for p in plan:
         if p["typ"] in ("ha-core", "ha-os") and not backup_ok:
@@ -451,7 +511,7 @@ def kor_uppdrag(u, ctx):
             rader.append(f"{p['namn']}: hoppades över (säkerhetskopian saknas)")
             continue
         try:
-            ok, text = _steg(ctx, p, core_backup)
+            ok, text = _steg(ctx, p, med_sk)
         except Exception as e:  # noqa: BLE001 - ett fel i ett steg får inte fälla de andra eller lämna uppdraget utan resultat
             ok, text = False, f"{p['namn']}: oväntat fel ({type(e).__name__})"
         rader.append(text)
@@ -504,6 +564,9 @@ class Utforare(threading.Thread):
         u = tolka_uppdrag(rå)
         if u is None:
             logga("varning", "portalen skickade ett uppdrag med fel form (eller där åtgärdsnamnet och urvalet inte hör ihop): hela uppdraget ignoreras")
+            return False
+        if utgangsfel(u, self.ctx.nu()) in ("Uppdragets utgångstid ligger mer än 30 minuter fram: ett sådant uppdrag godtas inte.",):
+            logga("varning", "portalen skickade ett uppdrag med en utgångstid mer än 30 minuter fram: ignoreras")
             return False
         if not self.ctx.tillat():
             return False   # avstängt: portalen skickar inget (paslagna är tom), och ett gammalt uppdrag får gå ut

@@ -28,7 +28,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
-# Home Assistants Supervisor tillåter [-_.A-Za-z0-9]+ i en apps slug (RE_SLUG i supervisor/apps/const.py); en slug med bindestreck (t.ex. frigate-fa) ska inte tappas bort.
+# Home Assistants Supervisor tillåter [-_.A-Za-z0-9]+ i en apps slug (RE_SLUG i supervisor/apps/const.py); en slug med bindestreck (t.ex. exempel-fa) ska inte tappas bort.
 SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 

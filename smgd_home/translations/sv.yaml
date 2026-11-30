@@ -29,7 +29,10 @@ configuration:
         description: "På som standard. Medan SMGD Supervisor är öppen skickar appen processor, minne, disk-I/O och last ungefär varje sekund (ingen skrivrätt, inget lagras). Nät visas inte: appens nät är inte maskinens."
       allow_updates:
         name: Uppdatera härifrån
-        description: "AV som standard. På: SMGD Supervisor kan be appen uppdatera tillägg, Core, Supervisor och OS (bara det du väljer där, och bara det som väntar enligt Home Assistants Supervisor). Före OS tas en full säkerhetskopia, före Core en delsäkerhetskopia av Core; går den inte att ta uppdateras varken Core eller OS. Kräver rollen manager. SMGD Home uppdaterar aldrig sig själv (Home Assistant tillåter det inte)."
+        description: "AV som standard. På: SMGD Supervisor kan be appen uppdatera Core, Supervisor och OS (bara det du väljer där, och bara det som väntar enligt Home Assistants Supervisor). Före Core tas en säkerhetskopia av Home Assistant och före OS en full säkerhetskopia; appen kontrollerar dem, och går de inte att ta uppdateras varken Core eller OS. Tillägg har ett eget val. Kräver rollen manager. SMGD Home uppdaterar aldrig sig själv (Home Assistant tillåter det inte)."
+      allow_addon_updates:
+        name: Uppdatera tillägg härifrån
+        description: "AV som standard. En tilläggsuppdatering är körbar kod (ett tillägg kan ha egna rättigheter och köra egna kommandon), därför har den ett eget val. På: tillägg ingår i det SMGD Supervisor kan be appen uppdatera (kräver också Uppdatera härifrån). Av: tilläggen erbjuds inte och ett uppdrag med ett tillägg vägras helt."
   access:
     name: Åtkomst för Claude Code
     description: "Åtkomstdelen: en MCP-server som låter Claude Code läsa och, efter ditt ja i Claude Code, ändra i Home Assistant. AV som standard. Appens behörigheter gäller ändå hela appen (se DOCS). Flaggorna gör avsikten synlig men ersätter inte att du läser det du godkänner; filer tolkas med en YAML-tolk och trädet klassas som ett API-anrop; körbar kod (shell_command, python_script, custom_components …) kräver alla tre flaggorna och kan inte granskas. Porten är bara för hemnätet."
