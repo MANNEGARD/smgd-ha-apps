@@ -47216,11 +47216,10 @@ var DATAFILNAMN = /* @__PURE__ */ new Set([".gitignore", ".gitattributes"]);
 
 // src/klassa.mjs
 import path4 from "node:path";
-import { createHash as createHash2 } from "node:crypto";
 
 // src/adress.mjs
-var NAMN = /* @__PURE__ */ new Set(["supervisor", "hassio", "homeassistant", "core", "hassio_supervisor", "hassio-supervisor", "observer", "localhost", "ip6-localhost", "ip6-loopback", "local.hass.io", "hass.io"]);
-var SUFFIX = [".local.hass.io", ".hass.io", ".local", ".localhost"];
+var NAMN = /* @__PURE__ */ new Set(["supervisor", "hassio", "homeassistant", "core", "hassio_supervisor", "hassio-supervisor", "observer", "localhost", "ip6-localhost", "ip6-loopback", "local.hass.io", "hass.io", "homeassistant.local"]);
+var SUFFIX = [".local.hass.io", ".localhost"];
 var SPECIELLA = /* @__PURE__ */ new Set(["http", "https", "ws", "wss", "ftp"]);
 var ADRESSNYCKLAR = /^(host|hostname|resource|resource_template|url|uri|base_url|endpoint|broker|server|address|ip_address|ip|webhook_url|api_url|connection|dsn|proxy|base|server_url|target_url)$|(_url|_uri|_host|_hostname|_endpoint|_address|_server|_resource)$/i;
 var ADRESS_UNDANTAG = /* @__PURE__ */ new Set(["server_host", "db_url", "internal_url", "external_url", "trusted_proxies", "trusted_networks"]);
@@ -47263,7 +47262,7 @@ function malForVard(host, extra = []) {
   const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(h);
   if (m) return v4Mal(...m.slice(1).map(Number)) ? `${h} \xE4r v\xE4rden sj\xE4lv (127.0.0.0/8, 0.0.0.0) eller hassio-n\xE4tet (172.30.32.0/23)` : null;
   if (NAMN.has(h)) return `${h} \xE4r Supervisorn, Home Assistant eller v\xE4rden`;
-  if (SUFFIX.some((s) => h.endsWith(s))) return `${h} \xE4r ett lokalt namn (.local, .local.hass.io) som kan vara Home Assistant eller Supervisorn`;
+  if (SUFFIX.some((s) => h.endsWith(s))) return `${h} \xE4r ett lokalt namn (.local.hass.io, .localhost) som \xE4r Home Assistant, Supervisorn eller v\xE4rden`;
   return null;
 }
 function vardAv(varde, lage = "url") {
@@ -47272,6 +47271,7 @@ function vardAv(varde, lage = "url") {
   t = t.trim().replace(/\\/g, "/");
   let rest = null;
   const m = /^([a-z][a-z0-9+.-]*):(.*)$/is.exec(t);
+  if (m && /^mqtts?$/i.test(m[1])) return null;
   if (m && SPECIELLA.has(m[1].toLowerCase())) rest = m[2].replace(/^\/+/, "").split(/\s/)[0];
   else if (m && m[2].startsWith("//") && !/^\d+$/.test(m[2])) rest = m[2].replace(/^\/+/, "").split(/\s/)[0];
   else if (t.startsWith("//")) rest = t.replace(/^\/+/, "").split(/\s/)[0];
@@ -47616,10 +47616,12 @@ var kanonO = (v) => JSON.stringify(v, (k, x) => {
   if (x && typeof x === "object") return Object.fromEntries(Object.entries(x).sort(([a], [c]) => a < c ? -1 : a > c ? 1 : 0));
   return x;
 });
-function kanslig(trad, { esphome = false, lovelaceRes = false, authFil = false, lagring = false, adr = [] } = {}) {
+function kanslig(trad, { esphome = false, lovelaceRes = false, authFil = false, lagring = false, adr = [], fil = "" } = {}) {
   const ut = [];
   const hit = (kat, vag, text, v) => ut.push({ kat, vag: vag.join(".").replace(/\.?\[\]/g, "[]"), text, canon: kanonO(v) });
   if (authFil) hit("authkod", [], "filen styr inloggning och anv\xE4ndare (.storage/auth*)", trad);
+  if (fil === ".storage/hassio") hit("kod", [], ".storage/hassio h\xE5ller Supervisorns systemanv\xE4ndare: \xE4ndras den kan Supervisorns r\xE4ttigheter byta \xE4gare (motsvarar Supervisor-v\xE4garna)", trad);
+  if (fil === ".storage/cloud") hit("okl", [], ".storage/cloud h\xE5ller molnets inst\xE4llningar och tokens (fj\xE4rr\xE5tkomst, Alexa, Google)", trad);
   const LOKAL = (u) => typeof u === "string" && (u.startsWith("/") || /\/local\/|\/hacsfiles\//.test(u));
   const g\u00E5 = (x, vag, d, forald) => {
     if (d > 80 || x === null) return;
@@ -47691,7 +47693,7 @@ function kanslig(trad, { esphome = false, lovelaceRes = false, authFil = false, 
     const arAdr = ADRESSNYCKLAR.test(lk) && !ADRESS_UNDANTAG.has(lk);
     if (x instanceof Tagg) {
       if (x.namn === "env_var") hit("kod", vag, "!env_var l\xE4ser en milj\xF6variabel; SUPERVISOR_TOKEN \xE4r nyckeln till Supervisorn, s\xE5 en milj\xF6variabel i konfigurationen kan g\xF6ra ett vanligt anrop till ett anrop med Cores token (varje !env_var r\xE4knas, oavsett variabelnamn)", x);
-      else if (arAdr && !idata && !esphome && (x.namn === "secret" || x.namn === "input")) hit("kod", vag, `${nyckel}: en adress som \xE4r !${x.namn} kan inte avg\xF6ras och kan peka p\xE5 Supervisorn`, x);
+      else if (arAdr && !idata && !esphome && !(lk === "broker" && String(vag[vag.length - 2] ?? "").toLowerCase() === "mqtt") && (x.namn === "secret" || x.namn === "input")) hit("kod", vag, `${nyckel}: en adress som \xE4r !${x.namn} kan inte avg\xF6ras och kan peka p\xE5 Supervisorn`, x);
       return;
     }
     if (x instanceof Tidsstampel || esphome) return;
@@ -47713,6 +47715,7 @@ function kanslig(trad, { esphome = false, lovelaceRes = false, authFil = false, 
       return;
     }
     if (lk === "server_host" || lk === "trusted_proxies" || lk === "trusted_networks") return;
+    if (lk === "broker" && String(vag[vag.length - 2] ?? "").toLowerCase() === "mqtt") return;
     if (typeof x === "string" && /^\/(proc|sys|dev)(\/|$)|^\/run\/s6|container_environment|\/environ$/i.test(text.trim())) hit("kod", vag, `${nyckel ?? "v\xE4rdet"}: s\xF6kv\xE4g till processmilj\xF6n (${text.trim().slice(0, 60)}), d\xE4r SUPERVISOR_TOKEN ligger; en fil-sensor eller liknande kan l\xE4sa ut den`, x);
     if (typeof x === "number" && !arAdr) return;
     if (typeof x === "string" && arAdr && !idata && MALL.test(text)) {
@@ -47815,6 +47818,19 @@ function inclMal(rel, nod2) {
   if (!v || /\0/.test(v) || path4.posix.isAbsolute(v) || mal.startsWith("..") || mal === ".") return null;
   return mal;
 }
+var TILLAGGSKOD = (rest) => ({
+  options: "ett till\xE4ggs inst\xE4llningar (init_commands, authorized_keys, apks \u2026) k\xF6rs som kod av till\xE4gget med dess egen Supervisor-roll",
+  stdin: "stdin till ett till\xE4gg kan k\xF6ra kommandon i det",
+  security: "s\xE4kerhetsinst\xE4llningar (protected, r\xE4ttigheter) \xE4ndrar vad till\xE4gget f\xE5r g\xF6ra",
+  rebuild: "att bygga om ett till\xE4gg byter ut koden det k\xF6r",
+  update: "en uppdatering byter ut koden ett till\xE4gg k\xF6r",
+  install: "att installera ett till\xE4gg l\xE4gger till ny kod med valfria r\xE4ttigheter",
+  uninstall: "att avinstallera ett till\xE4gg tar bort dess data och funktion",
+  sys_options: "boot, watchdog och andra systeminst\xE4llningar f\xF6r ett till\xE4gg",
+  restore: "att \xE5terst\xE4lla ett till\xE4gg byter ut dess kod och data"
+})[String(rest).split("/")[0]] ?? "en skrivande \xE5tg\xE4rd mot ett till\xE4gg utanf\xF6r start, stopp och omstart r\xE4knas som kod (ett till\xE4gg \xE4r k\xF6rbar kod med egna r\xE4ttigheter)";
+var KODNYCKEL_FORKLARING = { addons_repositories: "till\xE4ggsf\xF6rr\xE5d: nya f\xF6rr\xE5d ger nya till\xE4gg", channel: "uppdateringskanal", debug: "fels\xF6kningsl\xE4ge", debug_block: "fels\xF6kningsl\xE4ge", image: "Core-avbilden: annan kod", port: "Cores port", ssl: "Cores SSL", refresh_token: "Cores token" };
+var SUPERVISOR_KOD_VAG = (p) => /^store/.test(p) ? "till\xE4ggsf\xF6rr\xE5d: ett nytt f\xF6rr\xE5d ger nya till\xE4gg (kod med valfria r\xE4ttigheter)" : /^docker/.test(p) ? "registerinloggning kan byta ut en till\xE4ggsavbild" : /^dns/.test(p) ? "DNS-servrar styr varifr\xE5n allt h\xE4mtas" : /^auth/.test(p) ? "att nollst\xE4lla ett l\xF6senord ger tillg\xE5ng som administrat\xF6r" : "s\xE4kerhetsinst\xE4llningar (inneh\xE5llssignering m.m.)";
 var ny = () => new Resultat();
 var OFARLIGA_MALLNYCKLAR = /* @__PURE__ */ new Set([
   "message",
@@ -48345,7 +48361,7 @@ var Klassare = class {
     } catch {
       gamla = null;
     }
-    const opts = { esphome, lagring: /^\.storage\//.test(lc), lovelaceRes: lc === ".storage/lovelace_resources", authFil: /^\.storage\/auth(_provider\..*)?$/.test(lc), adr: await this.egnaVardar() };
+    const opts = { esphome, lagring: /^\.storage\//.test(lc), lovelaceRes: lc === ".storage/lovelace_resources", authFil: /^\.storage\/auth(_provider\..*)?$/.test(lc), adr: await this.egnaVardar(), fil: lc };
     b.plats = etikett;
     try {
       const rolle = esphome ? "esphome" : filRoll(lc);
@@ -48595,12 +48611,12 @@ var Klassare = class {
     }
     const harSecret = (x, d = 0) => d > 100 ? false : x instanceof Tagg ? x.namn === "secret" && andrade.has(String(x.varde).trim()) : Array.isArray(x) ? x.some((y) => harSecret(y, d + 1)) : x !== null && typeof x === "object" && !(x instanceof Tidsstampel) ? Object.values(x).some((y) => harSecret(y, d + 1)) : false;
     const byt = (x, karta1, mark, d = 0) => {
+      void karta1;
       if (d > 100) return x;
       if (x instanceof Tagg) {
         const n = String(x.varde).trim();
         if (x.namn !== "secret" || !andrade.has(n)) return x;
-        const hash2 = createHash2("sha256").update(karta1.has(n) ? kanon(karta1.get(n)) : "saknas").digest("hex").slice(0, 10);
-        return new Tagg("secret", `${n}#${mark}${hash2}`);
+        return new Tagg("secret", `${n}#${mark}`);
       }
       if (Array.isArray(x)) return x.map((y) => byt(y, karta1, mark, d + 1));
       if (x !== null && typeof x === "object" && !(x instanceof Tidsstampel)) {
@@ -48618,7 +48634,7 @@ var Klassare = class {
         if (!await this.anvanderSecrets(fil, rel)) continue;
         b.plats = `${fil} (anv\xE4nder en \xE4ndrad hemlighet i ${rel})`;
         const rolle = filRoll(fil.toLowerCase());
-        await this.granskaTrad(b, fil, b.plats, fd.map((d) => byt(d, ny2, "n")), fd.map((d) => byt(d, gam, "g")), { adr }, { rolle, vagar: this.vagarFor(karta, fil), utanInclude: true });
+        await this.granskaTrad(b, fil, b.plats, fd.map((d) => byt(d, ny2, "ny")), fd.map((d) => byt(d, gam, "gammal")), { adr }, { rolle, vagar: this.vagarFor(karta, fil), utanInclude: true });
       }
     } finally {
       b.plats = plats0;
@@ -48976,7 +48992,7 @@ var Klassare = class {
       b.okl(`${vad}: en mall i m\xE5let (entity_id, device_id, area_id, label_id, floor_id) kan inte sl\xE5s upp`);
       return;
     }
-    if (d === "mqtt") return this.mqtt(b, s, k);
+    if (d === "mqtt") return await this.mqtt(b, s, k);
     if (d === "homeassistant" && s === "reload_config_entry") {
       const ids = [].concat(...k.map((x) => [].concat(x.entry_id ?? [])));
       if (!ids.length || ids.some((x) => typeof x !== "string")) {
@@ -49066,10 +49082,11 @@ var Klassare = class {
       }
       const verb = /^(?:addon|app)_(start|stop|restart|update|stdin)$/.exec(s)?.[1];
       for (const slug of slugs) {
-        await this.app(b, "POST", slug, verb ?? s.replace(/^(addon|app)_/, ""), vad, !!verb);
+        await this.app(b, "POST", slug, verb ?? s.replace(/^(addon|app)_/, ""), vad, true);
         if (verb === "update" || verb === "stdin") {
           if (arRadioTillagg(slug)) b.kraver(FLAGGOR.radio);
         }
+        if (verb !== "start" && verb !== "stop" && verb !== "restart") b.kod(`${vad}: ${verb === "stdin" ? TILLAGGSKOD("stdin") : verb === "update" ? TILLAGGSKOD("update") : "en skrivande \xE5tg\xE4rd mot ett till\xE4gg utanf\xF6r start, stopp och omstart r\xE4knas som kod"} (${slug})`);
       }
       if (verb === "update") b.backup = true;
       return;
@@ -49086,21 +49103,111 @@ var Klassare = class {
     }
     b.neka(`V\xE4grade: ${vad} \xE4r en ok\xE4nd hassio-tj\xE4nst; hassio-dom\xE4nen kan r\xF6ra appen sj\xE4lv och anropet kan inte klassas s\xE4kert.`);
   }
-  mqtt(b, s, k) {
+  /** Discovery-prefix: homeassistant (standard) plus de prefix som går att läsa ur konfigurationen (mqtt: discovery_prefix i configuration.yaml/paket, och MQTT-posten i .storage/core.config_entries). Ett prefix som inte går att läsa
+   *  fångas av att varje ämne som slutar på /config också räknas som discovery. */
+  async discoveryPrefix() {
+    if (this._dp) return this._dp;
+    const ut = /* @__PURE__ */ new Set(["homeassistant"]);
+    const ta = (x) => {
+      if (typeof x === "string" && x.trim() && !MALL.test(x)) ut.add(x.trim().replace(/^\/+|\/+$/g, "").toLowerCase());
+    };
+    try {
+      const karta = await this.kartlagg();
+      const g\u00E5 = (x, d, iMqtt) => {
+        if (d > 40 || x === null || typeof x !== "object" || x instanceof Tagg || x instanceof Tidsstampel) return;
+        if (Array.isArray(x)) {
+          x.forEach((y) => g\u00E5(y, d + 1, iMqtt));
+          return;
+        }
+        for (const [k, v] of Object.entries(x)) {
+          if (iMqtt && k === "discovery_prefix") ta(v);
+          g\u00E5(v, d + 1, k === "mqtt");
+        }
+      };
+      for (const docs of karta.trad.values()) for (const d of docs) g\u00E5(d, 0, false);
+    } catch {
+    }
+    try {
+      const t = await this.k.lasFil(".storage/core.config_entries");
+      for (const e of JSON.parse(t ?? "{}")?.data?.entries ?? []) if (String(e?.domain).toLowerCase() === "mqtt") {
+        ta(e?.options?.discovery_prefix);
+        ta(e?.data?.discovery_prefix);
+      }
+    } catch {
+    }
+    this._dp = [...ut];
+    return this._dp;
+  }
+  /** mqtt.publish och mqtt/publish (alla vägar). Radioflaggan krävs när ämnet ligger under Zigbee2MQTT:s bastopic (access.zigbee2mqtt_topics, standard zigbee2mqtt) eller ett radiord, ELLER under ett discovery-prefix (eller slutar på /config:
+   *  discovery kan skapa en entitet som styr bryggan), ELLER när NYTTOLASTEN (sträng eller JSON, nästlat, även JSON i en sträng) innehåller ett sådant ämne eller en tilde-förkortning (~) som kan bygga ett. Ett ämne eller en nyttolast som är en mall
+   *  kan inte avgöras: radioflaggan (och oklassat för nyttolasten). mqtt.reload är vanlig; mqtt.dump är oklassad (radioflagga om ämnet är radio eller en jokertecken). */
+  async mqtt(b, s, k) {
+    const baser = [...new Set(["zigbee2mqtt", ...this.k.zigbeeTopics ?? []].map((x) => String(x).toLowerCase()).filter(Boolean))];
+    if (s === "reload") return;
+    const amnen = [].concat(...k.map((x) => [].concat(x.topic ?? [])));
+    if (s === "dump") {
+      b.okl("mqtt.dump: skriver mottagna meddelanden till en fil och finns inte p\xE5 listan \xF6ver k\xE4nda vanliga tj\xE4nster");
+      if (amnen.some((t) => typeof t !== "string" || MALL.test(t) || /[#+]/.test(t) || arRadioMqttAmne(t, baser))) b.kraver(FLAGGOR.radio, "mqtt.dump: \xE4mnet \xE4r radio, ett jokertecken eller g\xE5r inte att avg\xF6ra");
+      return;
+    }
     if (s !== "publish") {
       b.okl(`mqtt.${s}: tj\xE4nsten finns inte p\xE5 listan \xF6ver k\xE4nda vanliga tj\xE4nster`);
       return;
     }
-    const amnen = [].concat(...k.map((x) => [].concat(x.topic ?? [])));
-    if (!amnen.length || amnen.some((x) => typeof x !== "string" || x === "" || MALL.test(x)) || k.some((x) => "topic_template" in x)) {
-      b.kraver(FLAGGOR.radio, "mqtt.publish: \xE4mnet (topic) saknas, \xE4r en mall eller inte text och kan d\xE4rf\xF6r vara Zigbee2MQTT");
-      return;
+    const prefix = await this.discoveryPrefix();
+    const disc = (t) => prefix.some((p) => t === p || t.startsWith(`${p}/`)) || /\/config$/.test(t);
+    const radioAmne = (t) => arRadioMqttAmne(t, baser);
+    if (!amnen.length || amnen.some((x) => typeof x !== "string" || x === "" || MALL.test(x)) || k.some((x) => "topic_template" in x)) b.kraver(FLAGGOR.radio, "mqtt.publish: \xE4mnet (topic) saknas, \xE4r en mall eller inte text och kan d\xE4rf\xF6r vara Zigbee2MQTT");
+    for (const t of amnen) {
+      if (typeof t !== "string" || t === "" || MALL.test(t)) continue;
+      const lc = t.toLowerCase().replace(/^\/+/, "");
+      if (radioAmne(lc)) b.kraver(FLAGGOR.radio, `mqtt.publish: \xE4mnet ${t}`);
+      else if (disc(lc)) b.kraver(FLAGGOR.radio, `mqtt.publish: \xE4mnet ${t} ligger under ett discovery-prefix (${prefix.join(", ")}) eller slutar p\xE5 /config: discovery kan skapa en entitet som styr Zigbee2MQTT-bryggan`);
     }
     if (k.some((x) => "payload_template" in x)) {
+      b.kraver(FLAGGOR.radio, "mqtt.publish: payload_template kan inte avg\xF6ras och kan inneh\xE5lla ett Zigbee2MQTT- eller discovery-\xE4mne");
       b.okl("mqtt.publish: payload_template kan inte klassas");
-      return;
     }
-    for (const t of amnen) if (arRadioMqttAmne(t, this.k.zigbeeTopics ?? ["zigbee2mqtt"])) b.kraver(FLAGGOR.radio, `mqtt.publish: \xE4mnet ${t}`);
+    let n = 0;
+    const strang = (x, d) => {
+      if (typeof x !== "string") return;
+      const t = x.trim();
+      if (MALL.test(t)) {
+        b.kraver(FLAGGOR.radio, "mqtt.publish: nyttolasten inneh\xE5ller en mall och kan inneh\xE5lla ett Zigbee2MQTT- eller discovery-\xE4mne");
+        b.okl("mqtt.publish: nyttolasten inneh\xE5ller en mall");
+        return;
+      }
+      if (d < 4 && /^[[{]/.test(t)) {
+        try {
+          g\u00E5(JSON.parse(t), d + 1);
+        } catch {
+        }
+      }
+      if (/\s/.test(t) || t === "") return;
+      const lc = t.toLowerCase().replace(/^\/+/, "");
+      if (t.startsWith("~") || t.endsWith("~")) b.kraver(FLAGGOR.radio, `mqtt.publish: nyttolasten har en tilde-f\xF6rkortning (${t.slice(0, 40)}) som kan bygga ett Zigbee2MQTT-\xE4mne`);
+      else if (radioAmne(lc)) b.kraver(FLAGGOR.radio, `mqtt.publish: nyttolasten inneh\xE5ller \xE4mnet ${t.slice(0, 60)} (Zigbee2MQTT)`);
+      else if (prefix.some((p) => lc === p || lc.startsWith(`${p}/`)) || /\/config$/.test(lc)) b.kraver(FLAGGOR.radio, `mqtt.publish: nyttolasten inneh\xE5ller \xE4mnet ${t.slice(0, 60)} under ett discovery-prefix`);
+    };
+    const g\u00E5 = (x, d) => {
+      if (++n > 5e3 || d > 40) {
+        b.kraver(FLAGGOR.radio, "mqtt.publish: nyttolasten \xE4r f\xF6r stor eller djup f\xF6r att granskas");
+        return;
+      }
+      if (typeof x === "string") {
+        strang(x, d);
+        return;
+      }
+      if (Array.isArray(x)) {
+        x.forEach((y) => g\u00E5(y, d + 1));
+        return;
+      }
+      if (x !== null && typeof x === "object") for (const [kk, y] of Object.entries(x)) {
+        if (kk === "~") b.kraver(FLAGGOR.radio, "mqtt.publish: nyttolasten har nyckeln ~ (bastopic f\xF6r f\xF6rkortade \xE4mnen)");
+        g\u00E5(y, d + 1);
+      }
+    };
+    for (const x of k) if (x.payload !== void 0) g\u00E5(x.payload, 0);
   }
   // ---------- Core (REST, relativt /api) ----------
   async core(b, metod, sokvag, kropp, ctx = { djup: 0, sedda: /* @__PURE__ */ new Set() }) {
@@ -49202,18 +49309,60 @@ var Klassare = class {
     const a = /^(store\/)?addons\/([^/]+)(?:\/(.*))?$/.exec(p);
     if (a && !["reload"].includes(a[2])) {
       const rest = a[3] ?? "";
-      const verb = a[1] ? /^update$/ : /^(start|stop|restart|update|options|rebuild|stdin|security|uninstall)$/;
-      if (m === "POST" && rest === "install") b.okl(`${m} /${p}: installation av en NY app \xE4r aldrig en vanlig \xE4ndring: en app fr\xE5n ett butiksf\xF6rr\xE5d kan beg\xE4ra rollen admin (l\xE4s appens beh\xF6righeter noga innan du installerar)`);
-      await this.app(b, m, a[2], rest, `${m} ${p}`, m === "POST" && (verb.test(rest) || rest === "install"));
+      const skriv = m !== "GET";
+      const tillat = /^(start|stop|restart)$/.test(rest);
+      await this.app(b, m, a[2], rest, `${m} ${p}`, skriv ? true : /^(info|logs|stats|changelog|documentation|icon|logo|options\/config)(\/.*)?$/.test(rest));
+      if (skriv && !tillat) {
+        if (rest === "options/validate") b.okl(`${m} /${p}: kontrollerar bara inst\xE4llningar`);
+        else b.kod(`${m} /${p}: ${TILLAGGSKOD(rest)}`);
+      }
       if (m === "POST" && /^update$/.test(rest)) b.backup = true;
       return;
     }
+    if (m !== "GET") return this.supervisorSkriv(b, m, p, kropp);
+    b.okl(`${m} /${p}: Supervisor-v\xE4gen finns inte p\xE5 listan \xF6ver k\xE4nda vanliga v\xE4gar`);
+  }
+  /** Supervisors skrivande API (allt utom backuper och tillägg, som klassas ovan): uttryckligen klassat enligt SUPERVISOR_VAGAR; en okänd skrivande väg är KOD (strängast), inte oklassad.
+   *  Vägar med inställningar (supervisor/options, core/options) klassas efter nycklarna i kroppen: okänd nyckel, eller en kropp som inte går att läsa, är kod. */
+  async supervisorSkriv(b, m, p, kropp) {
+    const vad = `${m} /${p}`;
+    const nycklar = (kod, okl) => {
+      if (kropp === null || typeof kropp !== "object" || Array.isArray(kropp) || !Object.keys(kropp).length) {
+        b.kod(`${vad}: kroppen g\xE5r inte att l\xE4sa, s\xE5 vad som \xE4ndras kan inte avg\xF6ras`);
+        return;
+      }
+      for (const n of Object.keys(kropp)) {
+        if (kod.has(n)) b.kod(`${vad}: ${n} (${KODNYCKEL_FORKLARING[n] ?? "kan byta kod eller vidga r\xE4ttigheter"})`);
+        else if (okl.has(n)) b.okl(`${vad}: ${n} \xE4r inte en k\xE4nd vanlig \xE4ndring`);
+        else b.kod(`${vad}: nyckeln ${n} \xE4r ok\xE4nd och klassas som kod`);
+      }
+    };
     if (m === "POST" && /^(core|os|supervisor)\/update$/.test(p)) {
       b.backup = true;
       return;
     }
     if (m === "POST" && (p === "core/restart" || p === "core/check")) return;
-    b.okl(`${m} /${p}: Supervisor-v\xE4gen finns inte p\xE5 listan \xF6ver k\xE4nda vanliga v\xE4gar (t.ex. host/reboot, mounts, docker/registries, store/repositories)`);
+    if (p === "supervisor/options") return nycklar(/* @__PURE__ */ new Set(["addons_repositories", "channel", "debug", "debug_block"]), /* @__PURE__ */ new Set(["diagnostics", "logging", "timezone", "country", "auto_update", "ip_address", "detect_blocking_io"]));
+    if (p === "core/options") return nycklar(/* @__PURE__ */ new Set(["image", "port", "ssl", "refresh_token"]), /* @__PURE__ */ new Set(["boot", "watchdog", "audio_input", "audio_output", "backups_exclude_database", "version", "ip_address"]));
+    if (/^(store\/repositories(\/.*)?|store|docker\/registries(\/.*)?|dns\/options|auth\/reset|security\/options)$/.test(p)) {
+      b.kod(`${vad}: ${SUPERVISOR_KOD_VAG(p)}`);
+      return;
+    }
+    if (/^resolution\/suggestion\/[^/]+$/.test(p) && m !== "DELETE") {
+      b.kod(`${vad}: att verkst\xE4lla ett f\xF6rslag k\xF6r \xE5tg\xE4rder (avinstallera ett till\xE4gg, starta om, \xE4ndra system)`);
+      return;
+    }
+    if (/^mounts(\/.*)?$/.test(p)) {
+      b.kraver(FLAGGOR.radera_backup, `${vad}: en n\xE4tverksresurs kan vara backupm\xE5l (att \xE4ndra eller ta bort den kan g\xF6ra backuper otillg\xE4ngliga)`);
+      b.okl(`${vad}: n\xE4tverksresurser \xE4r inte en k\xE4nd vanlig \xE4ndring`);
+      return;
+    }
+    if (/^(core\/(rebuild|stop|start)|supervisor\/(repair|restart|reload)|os\/(config\/sync|reload|datadisk\/.+|boards\/.+)|host\/(reboot|shutdown|reload|options|services\/.+)|network\/.+|(dns|multicast|cli|audio|observer)\/(update|restart|reset|options|reload)|auth|auth\/cache|backups\/(options|freeze|thaw|new\/upload)|jobs\/(options|reset)|resolution\/.+|security\/integrity|discovery(\/.*)?|ingress\/.+|hardware\/(audio|trigger)|addons\/reload)$/.test(p)) {
+      b.okl(`${vad}: Supervisor-v\xE4gen \xE4r uttryckligen klassad som en \xE4ndring som inte \xE4r en k\xE4nd vanlig (se SUPERVISOR_VAGAR)`);
+      return;
+    }
+    if (m === "POST" && (p === "backups/reload" || p === "store/reload" || p === "addons/reload")) return;
+    b.kod(`${vad}: en ok\xE4nd skrivande Supervisor-v\xE4g klassas som kod tills den klassats uttryckligen`);
   }
   // ---------- WebSocket-kommandon ----------
   async ws(b, kommando, ctx = { djup: 0, sedda: /* @__PURE__ */ new Set() }) {
@@ -49265,7 +49414,7 @@ var Klassare = class {
     }
     if (["backup/generate", "backup/generate_with_automatic_settings", "backup/info", "backup/details", "backup/agents/info", "backup/config/info"].includes(t)) return;
     if (t === "mqtt/publish") {
-      this.mqtt(b, "publish", [kommando]);
+      await this.mqtt(b, "publish", [kommando]);
       return;
     }
     if (LASANDE_WS.includes(t) || t === "render_template") return;
@@ -49751,8 +49900,18 @@ function andraVerktyg({ ha, filer, cfg: cfg2, backup, egen: egen2 }) {
     tjanster: () => ha.json("core", "GET", "services"),
     /** Home Assistants egna adresser (internal_url, external_url) ur get_config: en adress dit räknas som en adress mot Home Assistant själv. */
     async egnaAdresser() {
-      const c = await ha.ws({ type: "get_config" });
-      return [c?.internal_url, c?.external_url].filter((x) => typeof x === "string");
+      const ut = [];
+      try {
+        const c = await ha.ws({ type: "get_config" });
+        ut.push(c?.internal_url, c?.external_url);
+      } catch {
+      }
+      try {
+        const h = (await ha.supervisor("GET", "host/info"))?.hostname;
+        if (typeof h === "string" && h) ut.push(h, `${h}.local`);
+      } catch {
+      }
+      return ut.filter((x) => typeof x === "string");
     },
     /** Sparat innehåll (config/automation|script|scene/config/<id>) för att klassa det som ska köras. */
     async sparat(typ, id) {
@@ -49916,7 +50075,7 @@ function andraVerktyg({ ha, filer, cfg: cfg2, backup, egen: egen2 }) {
   lagg(
     "andra_tillagg",
     "\xC4NDRAR (kr\xE4ver \xE4garens ja): startar, stoppar, startar om eller uppdaterar ett till\xE4gg (app) via Home Assistants Supervisor. Uppdatering ger en automatisk backup f\xF6rst. Uppdatering av ett radiotill\xE4gg (Z-Wave, Zigbee, Matter, Thread) kr\xE4ver bekrafta_radio: true. Till\xE4gget som k\xF6r den h\xE4r \xE5tkomsten kan inte stoppas, startas om, \xE4ndras eller uppdateras h\xE4rifr\xE5n, och \xE4r appens egen slug ok\xE4nd v\xE4gras allt som r\xF6r appar.",
-    { slug: external_exports.string().regex(SLUG2), atgard: external_exports.enum(["start", "stop", "starta_om", "uppdatera"]), bekrafta_radio: flaggaRadio },
+    { slug: external_exports.string().regex(SLUG2), atgard: external_exports.enum(["start", "stop", "starta_om", "uppdatera"]), ...ALLA_FLAGGOR },
     (a) => `${a.slug} ${a.atgard}`,
     async (a, ctx) => {
       const vag = { start: "start", stop: "stop", starta_om: "restart", uppdatera: "update" }[a.atgard];
@@ -49928,7 +50087,7 @@ function andraVerktyg({ ha, filer, cfg: cfg2, backup, egen: egen2 }) {
   lagg(
     "andra_tillagg_installningar",
     "\xC4NDRAR (kr\xE4ver \xE4garens ja): \xE4ndrar ett till\xE4ggs inst\xE4llningar (options). De angivna nycklarna sl\xE5s ihop med nuvarande inst\xE4llningar (Home Assistants Supervisor ers\xE4tter annars allt); ersatt_alla: true ers\xE4tter hela upps\xE4ttningen. Till\xE4gget beh\xF6ver oftast startas om efter\xE5t (andra_tillagg). Radiotill\xE4gg (Z-Wave, Zigbee, Matter, Thread) kr\xE4ver bekrafta_radio: true; en app vars slug eller namn tyder p\xE5 backup (t.ex. Google Drive Backup: max_backups_in_ha kan radera backuper) kr\xE4ver bekrafta_radera_backup: true (listan kan inte vara fullst\xE4ndig). Appen som k\xF6r \xE5tkomsten kan inte \xE4ndras h\xE4rifr\xE5n. V\xE4rdena loggas inte, bara nycklarnas namn.",
-    { slug: external_exports.string().regex(SLUG2), installningar: external_exports.record(external_exports.string(), external_exports.unknown()), ersatt_alla: external_exports.boolean().default(false), bekrafta_radio: flaggaRadio, bekrafta_radera_backup: flaggaRadera },
+    { slug: external_exports.string().regex(SLUG2), installningar: external_exports.record(external_exports.string(), external_exports.unknown()), ersatt_alla: external_exports.boolean().default(false), ...ALLA_FLAGGOR },
     (a) => `${a.slug} nycklar: ${Object.keys(a.installningar).slice(0, 20).join(",")}`,
     async (a) => {
       await klassa(a, (k, r) => k.supervisor(r, "POST", `addons/${a.slug}/options`));
@@ -50104,7 +50263,7 @@ var EgenApp = class {
 };
 
 // src/server.mjs
-var VERSION = "0.4.2";
+var VERSION = "0.4.3";
 var MAX_ANSLUTNINGAR = 64;
 var MAX_OVRIGA = 256;
 var HEADERS_TIDSGRANS_MS = 5e3;
