@@ -47216,6 +47216,86 @@ var DATAFILNAMN = /* @__PURE__ */ new Set([".gitignore", ".gitattributes"]);
 
 // src/klassa.mjs
 import path4 from "node:path";
+import { createHash as createHash2 } from "node:crypto";
+
+// src/adress.mjs
+var NAMN = /* @__PURE__ */ new Set(["supervisor", "hassio", "homeassistant", "core", "hassio_supervisor", "hassio-supervisor", "observer", "localhost", "ip6-localhost", "ip6-loopback", "local.hass.io", "hass.io"]);
+var SUFFIX = [".local.hass.io", ".hass.io", ".local", ".localhost"];
+var SPECIELLA = /* @__PURE__ */ new Set(["http", "https", "ws", "wss", "ftp"]);
+var ADRESSNYCKLAR = /^(host|hostname|resource|resource_template|url|uri|base_url|endpoint|broker|server|address|ip_address|ip|webhook_url|api_url|connection|dsn|proxy|base|server_url|target_url)$|(_url|_uri|_host|_hostname|_endpoint|_address|_server|_resource)$/i;
+var ADRESS_UNDANTAG = /* @__PURE__ */ new Set(["server_host", "db_url", "internal_url", "external_url", "trusted_proxies", "trusted_networks"]);
+var AMNESNYCKLAR = /(topic|prefix|path|file|dir|folder|icon|picture|blueprint)/i;
+function v6Grupper(h) {
+  const s = h.replace(/^\[|\]$/g, "").replace(/%.*$/, "");
+  if (!/^[0-9a-f:.]+$/i.test(s)) return null;
+  let delar = s;
+  const m = /^(.*:)(\d+\.\d+\.\d+\.\d+)$/.exec(s);
+  if (m) {
+    const o = m[2].split(".").map(Number);
+    if (o.some((x) => x > 255)) return null;
+    delar = `${m[1]}${(o[0] << 8 | o[1]).toString(16)}:${(o[2] << 8 | o[3]).toString(16)}`;
+  }
+  const [a, b, ...rest] = delar.split("::");
+  if (rest.length) return null;
+  const hog = a === "" ? [] : a.split(":");
+  const lag = b === void 0 || b === "" ? [] : b.split(":");
+  if (b === void 0 && hog.length !== 8) return null;
+  const fyll = b === void 0 ? [] : Array(8 - hog.length - lag.length).fill("0");
+  if (fyll.length < 0) return null;
+  const g = [...hog, ...fyll, ...lag].map((x) => parseInt(x, 16));
+  return g.length === 8 && g.every((x) => Number.isInteger(x) && x >= 0 && x <= 65535) ? g : null;
+}
+var v4Mal = (a, b, c, d) => a === 127 || a === 0 && b === 0 && c === 0 && d === 0 || a === 172 && b === 30 && (c === 32 || c === 33);
+var v4Av = (hi, lo) => [hi >> 8, hi & 255, lo >> 8, lo & 255];
+function malForVard(host, extra = []) {
+  let h = String(host).toLowerCase().replace(/\.+$/, "");
+  if (h === "") return null;
+  if (extra.includes(h)) return `${h} \xE4r Home Assistants egen adress (internal_url/external_url)`;
+  if (h.startsWith("[")) {
+    const g = v6Grupper(h);
+    if (!g) return `${h}: IPv6-adress som inte g\xE5r att tolka`;
+    if (g.slice(0, 7).every((x) => x === 0) && (g[7] === 1 || g[7] === 0)) return `${h} \xE4r loopback (::1) eller ::`;
+    if (g.slice(0, 5).every((x) => x === 0) && g[5] === 65535 && v4Mal(...v4Av(g[6], g[7]))) return `${h} \xE4r en IPv4-mappad adress till v\xE4rden eller hassio-n\xE4tet`;
+    if (g.slice(0, 6).every((x) => x === 0) && v4Mal(...v4Av(g[6], g[7]))) return `${h} \xE4r en IPv4-kompatibel adress till v\xE4rden eller hassio-n\xE4tet`;
+    if (g[0] === 100 && g[1] === 65435 && g.slice(2, 6).every((x) => x === 0) && v4Mal(...v4Av(g[6], g[7]))) return `${h} \xE4r en NAT64-adress till v\xE4rden eller hassio-n\xE4tet`;
+    return null;
+  }
+  const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(h);
+  if (m) return v4Mal(...m.slice(1).map(Number)) ? `${h} \xE4r v\xE4rden sj\xE4lv (127.0.0.0/8, 0.0.0.0) eller hassio-n\xE4tet (172.30.32.0/23)` : null;
+  if (NAMN.has(h)) return `${h} \xE4r Supervisorn, Home Assistant eller v\xE4rden`;
+  if (SUFFIX.some((s) => h.endsWith(s))) return `${h} \xE4r ett lokalt namn (.local, .local.hass.io) som kan vara Home Assistant eller Supervisorn`;
+  return null;
+}
+function vardAv(varde, lage = "url") {
+  let t = String(varde).replace(/[\t\n\r]/g, "");
+  if (/^\s*$/.test(t)) return null;
+  t = t.trim().replace(/\\/g, "/");
+  let rest = null;
+  const m = /^([a-z][a-z0-9+.-]*):(.*)$/is.exec(t);
+  if (m && SPECIELLA.has(m[1].toLowerCase())) rest = m[2].replace(/^\/+/, "").split(/\s/)[0];
+  else if (m && m[2].startsWith("//") && !/^\d+$/.test(m[2])) rest = m[2].replace(/^\/+/, "").split(/\s/)[0];
+  else if (t.startsWith("//")) rest = t.replace(/^\/+/, "").split(/\s/)[0];
+  else if (lage !== "url" && !t.startsWith("/") && !t.startsWith(".") && !/\s/.test(t)) {
+    if (lage === "snedstreck" && !/^[^/]+\/./.test(t)) return null;
+    if (lage === "snedstreck" && !/^[A-Za-z0-9._:@%[\]-]+\//.test(t)) return null;
+    rest = t;
+  }
+  if (!rest) return null;
+  if (m === null && /\/\d{1,3}$/.test(rest) && /^[0-9a-f.:[\]]+\/\d{1,3}$/i.test(rest)) return null;
+  if (/^[0-9a-f:.]+(%\w+)?(\/.*)?$/i.test(rest) && (rest.split("/")[0].match(/:/g) ?? []).length > 1) {
+    const [h, ...p] = rest.split("/");
+    rest = `[${h}]${p.length ? `/${p.join("/")}` : ""}`;
+  }
+  try {
+    return new URL(`http://${rest}`).hostname;
+  } catch {
+    return null;
+  }
+}
+function arSupervisorAdress(varde, lage, extra = []) {
+  const h = vardAv(varde, lage);
+  return h === null ? null : malForVard(h, extra);
+}
 
 // src/yamlfil.mjs
 var import_yaml = __toESM(require_dist2(), 1);
@@ -47457,7 +47537,7 @@ function normSup(p) {
   return p.replace(/^v2\//, "").replace(/^apps(\/|$)/, "addons$1").replace(/^store\/apps(\/|$)/, "store/addons$1");
 }
 var MALL = /\{\{|\{%|\{#/;
-var NAMN = /^[a-z0-9_]+$/;
+var NAMN2 = /^[a-z0-9_]+$/;
 var ENTITET = /^[a-z0-9_]+\.[a-z0-9_]+$/;
 var DJUP = 24;
 var harMall = (v) => typeof v === "string" ? MALL.test(v) : v !== null && typeof v === "object" ? Object.values(v).some(harMall) : false;
@@ -47536,7 +47616,7 @@ var kanonO = (v) => JSON.stringify(v, (k, x) => {
   if (x && typeof x === "object") return Object.fromEntries(Object.entries(x).sort(([a], [c]) => a < c ? -1 : a > c ? 1 : 0));
   return x;
 });
-function kanslig(trad, { esphome = false, lovelaceRes = false, authFil = false, lagring = false } = {}) {
+function kanslig(trad, { esphome = false, lovelaceRes = false, authFil = false, lagring = false, adr = [] } = {}) {
   const ut = [];
   const hit = (kat, vag, text, v) => ut.push({ kat, vag: vag.join(".").replace(/\.?\[\]/g, "[]"), text, canon: kanonO(v) });
   if (authFil) hit("authkod", [], "filen styr inloggning och anv\xE4ndare (.storage/auth*)", trad);
@@ -47593,14 +47673,74 @@ function kanslig(trad, { esphome = false, lovelaceRes = false, authFil = false, 
       if (/^homeassistant$/.test(lk) && v && typeof v === "object" && !Array.isArray(v)) {
         for (const n of ["allowlist_external_dirs", "allowlist_external_urls", "media_dirs"]) if (v[n] !== void 0) hit("okl", [...v2, n], `${n} vidgar vilka kataloger och adresser Home Assistant f\xE5r skriva till och l\xE4sa fr\xE5n (t.ex. notify.file, downloader)`, v[n]);
       }
+      const arRot = vag.length === 0 || vag.length === 3 && vag[0] === "homeassistant" && vag[1] === "packages";
+      if (lk === "recorder" && v !== null && typeof v === "object" && !Array.isArray(v) && v.db_url !== void 0) hit("okl", [...v2, "db_url"], "recorder: db_url pekar ut var hela historiken lagras (en annan server f\xE5r allt Home Assistant minns)", v.db_url);
+      if (arRot && DATAUT.has(lk) && !esphome) hit("okl", v2, `${k}: skickar data ut fr\xE5n Home Assistant eller \xF6ppnar den ut\xE5t (${DATAUT.get(lk)})`, v);
+      if (arRot && lk === "mqtt" && v !== null && typeof v === "object" && !Array.isArray(v)) {
+        for (const n of MQTTNYCKLAR) if (v[n] !== void 0) hit("radio", [...v2, n], `mqtt: ${n} pekar om alla MQTT-enheter (\xE4ven Zigbee2MQTT och dess radio)`, v[n]);
+      }
       if (lk === "downloader" && vag.length === 0) hit("okl", v2, "downloader laddar ner filer till disk (en .js under www/ blir k\xF6rbar webbl\xE4sarkod)", v);
       if (esphome && ESP_NYCKLAR.has(lk)) hit("esp", v2, `${k} (C++ som byggs till firmware p\xE5 enheten)`, v);
       g\u00E5(v, v2, d + 1, lk);
     }
   };
   g\u00E5(trad, [], 0, null);
+  const adrGa = (x, vag, d, nyckel, idata) => {
+    if (d > 80 || x === null || x === void 0) return;
+    const lk = String(nyckel ?? "").toLowerCase();
+    const arAdr = ADRESSNYCKLAR.test(lk) && !ADRESS_UNDANTAG.has(lk);
+    if (x instanceof Tagg) {
+      if (x.namn === "env_var") hit("kod", vag, "!env_var l\xE4ser en milj\xF6variabel; SUPERVISOR_TOKEN \xE4r nyckeln till Supervisorn, s\xE5 en milj\xF6variabel i konfigurationen kan g\xF6ra ett vanligt anrop till ett anrop med Cores token (varje !env_var r\xE4knas, oavsett variabelnamn)", x);
+      else if (arAdr && !idata && !esphome && (x.namn === "secret" || x.namn === "input")) hit("kod", vag, `${nyckel}: en adress som \xE4r !${x.namn} kan inte avg\xF6ras och kan peka p\xE5 Supervisorn`, x);
+      return;
+    }
+    if (x instanceof Tidsstampel || esphome) return;
+    if (Array.isArray(x)) {
+      for (const y of x) adrGa(y, [...vag, "[]"], d + 1, nyckel, idata);
+      return;
+    }
+    if (typeof x === "object") {
+      for (const [k, v] of Object.entries(x)) {
+        const l = k.toLowerCase();
+        adrGa(v, [...vag, k], d + 1, k, idata || STEGDATA.has(l) && !(lagring && l === "data"));
+      }
+      return;
+    }
+    if (typeof x !== "string" && typeof x !== "number") return;
+    const text = String(x);
+    if (lk === "internal_url" || lk === "external_url") {
+      hit("okl", vag, `${nyckel} \xE4ndrar vilken adress Home Assistant ger ut om sig sj\xE4lv (l\xE4nkar, OAuth, notiser)`, x);
+      return;
+    }
+    if (lk === "server_host" || lk === "trusted_proxies" || lk === "trusted_networks") return;
+    if (typeof x === "string" && /^\/(proc|sys|dev)(\/|$)|^\/run\/s6|container_environment|\/environ$/i.test(text.trim())) hit("kod", vag, `${nyckel ?? "v\xE4rdet"}: s\xF6kv\xE4g till processmilj\xF6n (${text.trim().slice(0, 60)}), d\xE4r SUPERVISOR_TOKEN ligger; en fil-sensor eller liknande kan l\xE4sa ut den`, x);
+    if (typeof x === "number" && !arAdr) return;
+    if (typeof x === "string" && arAdr && !idata && MALL.test(text)) {
+      hit("kod", vag, `${nyckel}: en adress med mall kan inte avg\xF6ras och kan peka p\xE5 Supervisorn`, x);
+      return;
+    }
+    const lage = arAdr ? "bar" : AMNESNYCKLAR.test(lk) || idata ? "url" : "snedstreck";
+    const fork = arSupervisorAdress(text, lage, adr);
+    if (fork) hit("kod", vag, `${nyckel ?? "v\xE4rdet"}: adress mot Supervisorn, Home Assistant sj\xE4lv eller v\xE4rden (${fork}); ett anrop dit kan b\xE4ra Cores token och g\xE5 f\xF6rbi sj\xE4lvskyddet`, x);
+  };
+  adrGa(trad, [], 0, null, false);
   return ut;
 }
+var MQTTNYCKLAR = ["broker", "port", "transport", "ws_path"];
+var DATAUT = /* @__PURE__ */ new Map([
+  ["influxdb", "skickar all historik till en InfluxDB"],
+  ["graphite", "skickar m\xE4tv\xE4rden till Graphite"],
+  ["datadog", "skickar m\xE4tv\xE4rden till Datadog"],
+  ["splunk", "skickar h\xE4ndelser till Splunk"],
+  ["emoncms_history", "skickar m\xE4tv\xE4rden till Emoncms"],
+  ["thingspeak", "skickar m\xE4tv\xE4rden till ThingSpeak"],
+  ["opentsdb", "skickar m\xE4tv\xE4rden till OpenTSDB"],
+  ["prometheus", "exponerar alla tillst\xE5nd f\xF6r skrapning"],
+  ["mqtt_statestream", "publicerar alla tillst\xE5nd p\xE5 en MQTT-broker"],
+  ["cloud", "fj\xE4rr\xE5tkomst via molnet"],
+  ["alexa", "exponerar entiteter f\xF6r Alexa"],
+  ["google_assistant", "exponerar entiteter f\xF6r Google Assistant"]
+]);
 var kansligaAv = (docs, opts) => docs.flatMap((d) => kanslig(d, opts));
 var KANSLIG_ANLEDNING = { auth: "\xE4ndring av inloggning (auth_providers/auth_mfa_modules) styr vem som blir administrat\xF6r", http: "\xE4ndring av http: kan \xF6ppna eller l\xE5sa \xE5tkomsten", okl: "\xE4ndring som kan vidga vad Home Assistant f\xE5r l\xE4sa, skriva eller ladda ner", esp: "\xE4ndring i C++ (lambda m.m.) som byggs till firmware" };
 var KODDOMANER = /* @__PURE__ */ new Set(["shell_command", "python_script", "pyscript", "rest_command", "command_line", "downloader"]);
@@ -47667,6 +47807,13 @@ function andratTrad(ny2, gam) {
     return ut;
   }
   return ny2;
+}
+function inclMal(rel, nod2) {
+  const bas = path4.posix.dirname(rel.replace(/\\/g, "/"));
+  const v = String(nod2.varde).trim();
+  const mal = path4.posix.normalize(path4.posix.join(bas === "." ? "" : bas, v));
+  if (!v || /\0/.test(v) || path4.posix.isAbsolute(v) || mal.startsWith("..") || mal === ".") return null;
+  return mal;
 }
 var ny = () => new Resultat();
 var OFARLIGA_MALLNYCKLAR = /* @__PURE__ */ new Set([
@@ -48198,38 +48345,62 @@ var Klassare = class {
     } catch {
       gamla = null;
     }
-    const opts = { esphome, lagring: /^\.storage\//.test(lc), lovelaceRes: lc === ".storage/lovelace_resources", authFil: /^\.storage\/auth(_provider\..*)?$/.test(lc) };
+    const opts = { esphome, lagring: /^\.storage\//.test(lc), lovelaceRes: lc === ".storage/lovelace_resources", authFil: /^\.storage\/auth(_provider\..*)?$/.test(lc), adr: await this.egnaVardar() };
     b.plats = etikett;
     try {
-      const antal = (l) => {
-        const m = /* @__PURE__ */ new Map();
-        for (const h of l) {
-          const k = `${h.kat}|${h.vag}|${h.canon}`;
-          m.set(k, (m.get(k) ?? 0) + 1);
-        }
-        return m;
-      };
-      const minus = (hits, m) => {
-        const kvar = new Map(m);
-        const ut = [];
-        for (const h of hits) {
-          const k = `${h.kat}|${h.vag}|${h.canon}`;
-          if ((kvar.get(k) ?? 0) > 0) kvar.set(k, kvar.get(k) - 1);
-          else ut.push(h);
-        }
-        return ut;
-      };
-      const hNy = kansligaAv(docs, opts);
-      const hGam = gamla ? kansligaAv(gamla, opts) : [];
+      const rolle = esphome ? "esphome" : filRoll(lc);
+      const arSecrets = typ === "yaml" && /(^|\/)secrets\.ya?ml$/.test(lc);
+      let vagar = [];
+      if (typ === "yaml" && rolle !== "rot" && rolle !== "blueprint" && !arSecrets) {
+        const karta = await this.kartlagg();
+        vagar = this.vagarFor(karta, rel);
+        if (karta.strikt) b.kod(`${etikett}: var filen dras in g\xE5r inte att avg\xF6ra (configuration.yaml g\xE5r inte att tolka eller taket f\xF6r include \xE4r n\xE5tt: h\xF6gst 4 niv\xE5er, 50 filer, 2 MB), s\xE5 den klassas som den str\xE4ngaste platsen`);
+      }
+      await this.granskaTrad(b, rel, etikett, docs, gamla, opts, { rolle, vagar });
+      if (arJson && opts.lagring) await this.lagring(b, lc, gamla, docs, etikett);
+      if (arSecrets) await this.secretsAndring(b, rel, etikett, docs, gamla);
+    } finally {
+      b.plats = "";
+    }
+  }
+  /** Klassa ett (redan tolkat) träd mot det gamla. Delat av filskrivning och secrets.yaml-ändringar. `vagar`: nyckelvägar där filen dras in (sammanhang). `utanInclude`: dra inte in filer (de granskas för sig). */
+  async granskaTrad(b, rel, etikett, docs, gamla, opts, { rolle, vagar = [], utanInclude = false } = {}) {
+    const antal = (l) => {
+      const m = /* @__PURE__ */ new Map();
+      for (const h of l) {
+        const k = `${h.kat}|${h.vag}|${h.canon}`;
+        m.set(k, (m.get(k) ?? 0) + 1);
+      }
+      return m;
+    };
+    const minus = (hits, m) => {
+      const kvar = new Map(m);
+      const ut = [];
+      for (const h of hits) {
+        const k = `${h.kat}|${h.vag}|${h.canon}`;
+        if ((kvar.get(k) ?? 0) > 0) kvar.set(k, kvar.get(k) - 1);
+        else ut.push(h);
+      }
+      return ut;
+    };
+    const jamfor = (hNy, hGam) => {
       this.tillampaKansliga(b, minus(hNy, antal(hGam)), etikett, false);
       this.tillampaKansliga(b, minus(hGam, antal(hNy)), etikett, true);
-      const ctx = { djup: 0, sedda: /* @__PURE__ */ new Set() };
-      const andrad = docs.map((d, i) => gamla && gamla[i] !== void 0 ? andratTrad(d, gamla[i]) : d);
-      const rolle = esphome ? "esphome" : filRoll(lc);
-      const bud = { filer: 0, tecken: 0 };
-      for (let i = 0; i < andrad.length; i++) {
-        if (andrad[i] === PRUNAD) continue;
-        let trad;
+    };
+    const omslut = (d, vag) => vag.reduceRight((inre, k) => {
+      const o = /* @__PURE__ */ Object.create(null);
+      o[k] = inre;
+      return o;
+    }, d);
+    jamfor(kansligaAv(docs, opts), gamla ? kansligaAv(gamla, opts) : []);
+    for (const vag of vagar) jamfor(kansligaAv(docs.map((d) => omslut(d, vag)), opts), gamla ? kansligaAv(gamla.map((d) => omslut(d, vag)), opts) : []);
+    const ctx = { djup: 0, sedda: /* @__PURE__ */ new Set() };
+    const andrad = docs.map((d, i) => gamla && gamla[i] !== void 0 ? andratTrad(d, gamla[i]) : d);
+    const bud = { filer: 0, tecken: 0 };
+    for (let i = 0; i < andrad.length; i++) {
+      if (andrad[i] === PRUNAD) continue;
+      let trad = andrad[i];
+      if (!utanInclude) {
         try {
           trad = await this.expanderaInclude(b, andrad[i], rel, 0, bud);
         } catch (e) {
@@ -48237,12 +48408,21 @@ var Klassare = class {
           return;
         }
         this.tillampaKansliga(b, minus(kansligaAv([trad], opts), antal(kansligaAv([andrad[i]], opts))), etikett, false);
-        trad = taggTillMall(trad);
-        if (rolle !== "esphome") await this.klassaTrad(b, trad, { rel: etikett, rolle, ctx });
-        await this.textNat(b, trad, etikett);
       }
-    } finally {
-      b.plats = "";
+      trad = taggTillMall(trad);
+      if (rolle !== "esphome") await this.klassaTrad(b, trad, { rel: etikett, rolle, ctx });
+      await this.textNat(b, trad, etikett);
+    }
+    if (rolle === "okand" && vagar.length) {
+      for (const vag of vagar) {
+        for (let i = 0; i < docs.length; i++) {
+          const wn = omslut(docs[i], vag);
+          const wg = gamla && gamla[i] !== void 0 ? omslut(gamla[i], vag) : void 0;
+          const d = wg === void 0 ? wn : andratTrad(wn, wg);
+          if (d === PRUNAD) continue;
+          await this.klassaTrad(b, taggTillMall(d), { rel: etikett, rolle: "rot", ctx });
+        }
+      }
     }
   }
   /** Tillämpa reglerna för känsliga träffar (kod/inloggning/http/…): ETT ställe. `borttagen`: träffen fanns i den gamla filen men inte i den nya. */
@@ -48255,8 +48435,287 @@ var Klassare = class {
       const text = `${vad}: ${h.vag || "filen"}: ${h.text}${borttagen ? " (BORTTAGEN eller \xE4ndrad: en \xE4ndring i det k\xE4nsliga klassas, \xE4ven en borttagning)" : ""}`;
       if (h.kat === "kod") b.kod(text, "kod");
       else if (h.kat === "authkod") b.kod(text, "auth");
+      else if (h.kat === "radio") b.kraver(FLAGGOR.radio, text);
       else b.okl(`${text}: ${KANSLIG_ANLEDNING[h.kat] ?? KANSLIG_ANLEDNING.okl}`);
     }
+  }
+  /** Home Assistants egna värdnamn (internal_url, external_url) ur get_config, om tjänsten kan hämta dem; annars bara de fasta (supervisor, localhost, hassio-nätet …). */
+  async egnaVardar() {
+    if (this._adr) return this._adr;
+    const ut = [];
+    try {
+      for (const u of await this.k.egnaAdresser?.() ?? []) {
+        if (typeof u !== "string") continue;
+        const h = vardAv(u, "bar");
+        if (h) ut.push(h.replace(/\.+$/, ""));
+      }
+    } catch {
+    }
+    this._adr = ut;
+    return ut;
+  }
+  // ---------- sammanhang för indragna filer och var hemligheter används ----------
+  /** Kartlägg vilka filer som dras in och var: configuration.yaml och packages/ (och allt de drar in) följs med samma tak som include (4 nivåer, 50 filer, 2 MB). Returnerar { strikt, ctx: Map fil -> [nyckelvägar], trad: Map fil -> träd }.
+   *  `strikt` = taket nått eller en fil gick inte att läsa/tolka: sammanhanget går inte att avgöra. En configuration.yaml som saknas är inte strikt (ingenting dras in). */
+  async kartlagg() {
+    if (this._karta) return this._karta;
+    const karta = { strikt: false, ctx: /* @__PURE__ */ new Map(), trad: /* @__PURE__ */ new Map(), kat: [] };
+    this._karta = karta;
+    const bud = { filer: 0, tecken: 0 };
+    const sedda = /* @__PURE__ */ new Set();
+    const lagg = (fil, vag) => {
+      const l = karta.ctx.get(fil) ?? [];
+      if (!l.some((x) => x.join("\0") === vag.join("\0"))) l.push(vag);
+      karta.ctx.set(fil, l);
+    };
+    const besok = async (fil, prefix, djup, rot = false) => {
+      const nyckel = `${fil}|${prefix.join("\0")}`;
+      if (sedda.has(nyckel)) return;
+      sedda.add(nyckel);
+      let text;
+      try {
+        text = await this.k.lasFil(fil);
+      } catch {
+        karta.strikt = true;
+        return;
+      }
+      if (text === null || text === void 0) return;
+      if (!rot || /!include/.test(text)) {
+        bud.filer += 1;
+        bud.tecken += text.length;
+      }
+      if (bud.filer > 50 || bud.tecken > 2e6) {
+        karta.strikt = true;
+        return;
+      }
+      let docs;
+      try {
+        docs = /\.json$/i.test(fil) ? [JSON.parse(text)] : tolkaYaml(text);
+      } catch {
+        karta.strikt = true;
+        return;
+      }
+      if (!karta.trad.has(fil)) karta.trad.set(fil, docs);
+      const g\u00E5 = async (x, vag, d) => {
+        if (karta.strikt || d > 80) {
+          if (d > 80) karta.strikt = true;
+          return;
+        }
+        if (x instanceof Tagg) {
+          if (!x.namn.startsWith("include")) return;
+          const mal = inclMal(fil, x);
+          if (mal === null) return;
+          let mal2;
+          if (x.namn !== "include") karta.kat.push({ dir: mal, vag });
+          if (x.namn === "include") mal2 = [mal];
+          else {
+            try {
+              mal2 = await this.k.listaYaml(mal) ?? [];
+            } catch {
+              karta.strikt = true;
+              return;
+            }
+          }
+          for (const t of mal2) {
+            if (/(^|\/)secrets\.ya?ml$/i.test(t)) continue;
+            lagg(t, vag);
+            if (djup + 1 >= 5) {
+              karta.strikt = true;
+              return;
+            }
+            await besok(t, vag, djup + 1);
+          }
+          return;
+        }
+        if (Array.isArray(x)) {
+          for (const y of x) await g\u00E5(y, vag, d + 1);
+          return;
+        }
+        if (x !== null && typeof x === "object" && !(x instanceof Tidsstampel)) for (const [k, v] of Object.entries(x)) await g\u00E5(v, [...vag, String(k)], d + 1);
+      };
+      for (const dd of docs) await g\u00E5(dd, prefix, 0);
+    };
+    await besok("configuration.yaml", [], 0, true);
+    let pk = [];
+    try {
+      pk = await this.k.listaYaml("packages") ?? [];
+    } catch {
+      karta.strikt = true;
+    }
+    if (pk.length >= 200) karta.strikt = true;
+    for (const f of pk) await besok(f, [], 0, true);
+    return karta;
+  }
+  /** Alla nyckelvägar där filen dras in: direkt (!include) eller genom en katalog (!include_dir_*, även en fil som inte finns än). */
+  vagarFor(karta, fil) {
+    const ut = [...karta.ctx.get(fil) ?? []];
+    const delar = fil.split("/");
+    if (/\.ya?ml$/i.test(fil) && !delar.some((d) => d.startsWith(".")) && !/(^|\/)secrets\.ya?ml$/i.test(fil)) {
+      for (const { dir, vag } of karta.kat) if (fil.startsWith(`${dir}/`) && delar.length - dir.split("/").length <= 4 && !ut.some((x) => x.join("\0") === vag.join("\0"))) ut.push(vag);
+    }
+    return ut;
+  }
+  /** Används secrets.yaml `sRel` av filen `fil`? Home Assistant söker närmaste secrets.yaml uppåt från filens katalog. */
+  async anvanderSecrets(fil, sRel) {
+    let dir = path4.posix.dirname(fil);
+    for (let i = 0; i < 20; i++) {
+      const kand = path4.posix.join(dir === "." ? "" : dir, "secrets.yaml");
+      if (kand === sRel) return true;
+      let finns = true;
+      try {
+        finns = await this.k.lasFil(kand) !== null;
+      } catch {
+        finns = true;
+      }
+      if (finns) return false;
+      if (dir === "." || dir === "") break;
+      dir = path4.posix.dirname(dir);
+    }
+    return false;
+  }
+  /** Ändrad secrets.yaml: slå upp var varje ÄNDRAT, tillagt eller borttaget hemlighetsnamn används. Platsen klassas som om hemligheten hade bytt värde där (hemlighetens värde ersätts med en markering som
+   *  skiljer gammalt från nytt, utan att värdet själv hamnar i något svar): kodnyckel, adressfält, inloggning, http … ger platsens klass, ett mål eller tjänstenamn i ett steg klassas som en mall
+   *  där (vägras där appen kan röras, annars oklassat). Används den ingenstans känsligt är ändringen vanlig. Går det inte att avgöra (taket nått, filer som inte går att läsa) klassas den strängast. */
+  async secretsAndring(b, rel, etikett, docs, gamla) {
+    const karta0 = (ds) => {
+      const m = /* @__PURE__ */ new Map();
+      const d = ds?.[0];
+      if (d !== null && typeof d === "object" && !Array.isArray(d)) for (const [k, v] of Object.entries(d)) m.set(String(k), v);
+      return m;
+    };
+    const ny2 = karta0(docs);
+    const gam = karta0(gamla);
+    const andrade = /* @__PURE__ */ new Set();
+    for (const k of /* @__PURE__ */ new Set([...ny2.keys(), ...gam.keys()])) if (!(ny2.has(k) && gam.has(k) && kanon(ny2.get(k)) === kanon(gam.get(k)))) andrade.add(k);
+    if (!andrade.size) return;
+    const karta = await this.kartlagg();
+    if (karta.strikt) {
+      b.kod(`${etikett}: var hemligheterna anv\xE4nds g\xE5r inte att avg\xF6ra (configuration.yaml eller en indragen fil g\xE5r inte att l\xE4sa eller tolka, eller taket f\xF6r include \xE4r n\xE5tt), s\xE5 \xE4ndringen klassas str\xE4ngast`);
+      return;
+    }
+    const harSecret = (x, d = 0) => d > 100 ? false : x instanceof Tagg ? x.namn === "secret" && andrade.has(String(x.varde).trim()) : Array.isArray(x) ? x.some((y) => harSecret(y, d + 1)) : x !== null && typeof x === "object" && !(x instanceof Tidsstampel) ? Object.values(x).some((y) => harSecret(y, d + 1)) : false;
+    const byt = (x, karta1, mark, d = 0) => {
+      if (d > 100) return x;
+      if (x instanceof Tagg) {
+        const n = String(x.varde).trim();
+        if (x.namn !== "secret" || !andrade.has(n)) return x;
+        const hash2 = createHash2("sha256").update(karta1.has(n) ? kanon(karta1.get(n)) : "saknas").digest("hex").slice(0, 10);
+        return new Tagg("secret", `${n}#${mark}${hash2}`);
+      }
+      if (Array.isArray(x)) return x.map((y) => byt(y, karta1, mark, d + 1));
+      if (x !== null && typeof x === "object" && !(x instanceof Tidsstampel)) {
+        const ut = /* @__PURE__ */ Object.create(null);
+        for (const [k, v] of Object.entries(x)) ut[k] = byt(v, karta1, mark, d + 1);
+        return ut;
+      }
+      return x;
+    };
+    const adr = await this.egnaVardar();
+    const plats0 = b.plats;
+    try {
+      for (const [fil, fd] of karta.trad) {
+        if (!fd.some((d) => harSecret(d))) continue;
+        if (!await this.anvanderSecrets(fil, rel)) continue;
+        b.plats = `${fil} (anv\xE4nder en \xE4ndrad hemlighet i ${rel})`;
+        const rolle = filRoll(fil.toLowerCase());
+        await this.granskaTrad(b, fil, b.plats, fd.map((d) => byt(d, ny2, "n")), fd.map((d) => byt(d, gam, "g")), { adr }, { rolle, vagar: this.vagarFor(karta, fil), utanInclude: true });
+      }
+    } finally {
+      b.plats = plats0;
+    }
+  }
+  // ---------- .storage: register och inställningar klassas som motsvarande WebSocket-kommandon ----------
+  /** `.storage`-filer som motsvarar WebSocket-kommandon klassas med samma regler: entitetsregistret och enhetsregistret per ändrad post (appens egna vägras, radio kräver radioflaggan, en post som inte finns är oklassad),
+   *  konfigurationsposter (radiodomäner och mqtt = radio, övriga oklassat), backupinställningar (retention = radera), och core.config, person, onboarding och repairs (oklassat vid varje ändring).
+   *  Okänd form på ett register = oklassat. Övriga .storage-filer klassas som förut. */
+  async lagring(b, lc, gam, ny2, etikett) {
+    const nu2 = ny2?.[0];
+    const fore = gam?.[0] ?? null;
+    const lista = (x, n) => {
+      const a = x?.data?.[n];
+      return Array.isArray(a) ? a : null;
+    };
+    const skillnad = (g, n, nyckel) => {
+      const gm = new Map(g.map((e) => [e?.[nyckel], e]));
+      const nm = new Map(n.map((e) => [e?.[nyckel], e]));
+      const ut = [];
+      for (const [k, e] of nm) {
+        const o = gm.get(k);
+        if (o === void 0 || kanon(o) !== kanon(e)) ut.push({ gammal: o ?? null, ny: e });
+      }
+      for (const [k, o] of gm) if (!nm.has(k)) ut.push({ gammal: o, ny: null });
+      return ut;
+    };
+    const lik = (x, y) => kanon(x?.data ?? null) === kanon(y?.data ?? null);
+    if (lc === ".storage/core.entity_registry") {
+      const n = lista(nu2, "entities");
+      if (!n) {
+        b.okl(`${etikett}: entitetsregistret har en form som inte g\xE5r att tolka (data.entities saknas)`);
+        return;
+      }
+      const ids = [...new Set(skillnad(lista(fore, "entities") ?? [], n, "id").map((x) => (x.gammal ?? x.ny)?.entity_id))];
+      if (ids.some((x) => typeof x !== "string")) {
+        b.okl(`${etikett}: en post i entitetsregistret saknar entity_id`);
+        return;
+      }
+      if (ids.length) await this.mal(b, [{ entity_id: ids }], `${etikett} (\xE4ndrad post i entitetsregistret; samma klass som config/entity_registry/update)`, null, true);
+      return;
+    }
+    if (lc === ".storage/core.device_registry") {
+      const n = lista(nu2, "devices");
+      if (!n) {
+        b.okl(`${etikett}: enhetsregistret har en form som inte g\xE5r att tolka (data.devices saknas)`);
+        return;
+      }
+      const d = skillnad(lista(fore, "devices") ?? [], n, "id");
+      const ids = [...new Set(d.map((x) => (x.gammal ?? x.ny)?.id))];
+      if (ids.some((x) => typeof x !== "string")) {
+        b.okl(`${etikett}: en post i enhetsregistret saknar id`);
+        return;
+      }
+      for (const x of d) {
+        const a = new Set(x.gammal?.config_entries ?? []);
+        const c = new Set(x.ny?.config_entries ?? []);
+        for (const id of [...a, ...c]) if (a.has(id) !== c.has(id) && (typeof id !== "string" || await this.radioPost(id))) b.kraver(FLAGGOR.radio, `${etikett}: enhetens konfigurationspost ${id} \xE4ndras`);
+      }
+      if (ids.length) await this.mal(b, [{ device_id: ids }], `${etikett} (\xE4ndrad post i enhetsregistret; samma klass som config/device_registry/update)`, [], true);
+      return;
+    }
+    if (lc === ".storage/core.config_entries") {
+      const n = lista(nu2, "entries");
+      if (!n) {
+        b.okl(`${etikett}: konfigurationsposterna har en form som inte g\xE5r att tolka (data.entries saknas)`);
+        return;
+      }
+      for (const x of skillnad(lista(fore, "entries") ?? [], n, "entry_id")) {
+        const dom = String((x.ny ?? x.gammal)?.domain ?? "").toLowerCase();
+        if (arRadioDoman(dom) || dom === "mqtt") b.kraver(FLAGGOR.radio, `${etikett}: konfigurationsposten ${dom} \xE4ndras (radio eller MQTT, dit Zigbee2MQTT h\xF6r)`);
+        else b.okl(`${etikett}: konfigurationsposten ${dom || "(ok\xE4nd dom\xE4n)"} l\xE4ggs till, \xE4ndras eller tas bort (${dom === "hassio" || dom === "cloud" ? "kopplingen till Supervisorn eller molnet" : "inte en k\xE4nd vanlig \xE4ndring, som config_entries/* via WebSocket"})`);
+      }
+      return;
+    }
+    if (lc === ".storage/backup") {
+      const ret = (x) => {
+        const ut = [];
+        const g\u00E5 = (v, d) => {
+          if (d > 30 || v === null || typeof v !== "object") return;
+          if (Array.isArray(v)) {
+            v.forEach((y) => g\u00E5(y, d + 1));
+            return;
+          }
+          for (const [k, y] of Object.entries(v)) {
+            if (k === "retention") ut.push(kanon(y));
+            g\u00E5(y, d + 1);
+          }
+        };
+        g\u00E5(x, 0);
+        return ut.sort().join("|");
+      };
+      if (ret(fore) !== ret(nu2)) b.kraver(FLAGGOR.radera_backup, `${etikett}: retention (hur m\xE5nga backuper som sparas) \xE4ndras; \xE4ldre backuper raderas`);
+      else if (!lik(fore, nu2)) b.okl(`${etikett}: backupinst\xE4llningarna \xE4ndras`);
+      return;
+    }
+    if (/^\.storage\/(core\.config|person|onboarding|repairs\.issue_registry)$/.test(lc) && !lik(fore, nu2)) b.okl(`${etikett}: Home Assistants grundinst\xE4llningar, personer, introduktion eller reparationer \xE4ndras (inte en k\xE4nd vanlig \xE4ndring)`);
   }
   /** Läs och tolka filerna som dras in med !include* (ersätter taggen med innehållet). Inom config-roten, högst 4 nivåer, 50 filer, 2 MB totalt: över taket eller utanför roten vägras. */
   async expanderaInclude(b, nod2, rel, djup, bud) {
@@ -48492,7 +48951,7 @@ var Klassare = class {
     const s = tjanst.toLowerCase();
     const mall = harMall(k);
     const malMall = k.some((x) => MALMYCKLAR.some((n) => harMall(x[n])));
-    if (!NAMN.test(d) || !NAMN.test(s)) {
+    if (!NAMN2.test(d) || !NAMN2.test(s)) {
       b.okl(`${vad}: ovanligt tecken i tj\xE4nstenamnet`);
       return;
     }
@@ -49290,6 +49749,11 @@ function andraVerktyg({ ha, filer, cfg: cfg2, backup, egen: egen2 }) {
     enheter: () => ha.ws({ type: "config/device_registry/list" }),
     omraden: () => ha.ws({ type: "config/area_registry/list" }),
     tjanster: () => ha.json("core", "GET", "services"),
+    /** Home Assistants egna adresser (internal_url, external_url) ur get_config: en adress dit räknas som en adress mot Home Assistant själv. */
+    async egnaAdresser() {
+      const c = await ha.ws({ type: "get_config" });
+      return [c?.internal_url, c?.external_url].filter((x) => typeof x === "string");
+    },
     /** Sparat innehåll (config/automation|script|scene/config/<id>) för att klassa det som ska köras. */
     async sparat(typ, id) {
       if (!/^(automation|script|scene)$/.test(typ) || !/^[A-Za-z0-9_.-]+$/.test(String(id))) throw new Error("ogiltigt id");
@@ -49640,7 +50104,7 @@ var EgenApp = class {
 };
 
 // src/server.mjs
-var VERSION = "0.4.1";
+var VERSION = "0.4.2";
 var MAX_ANSLUTNINGAR = 64;
 var MAX_OVRIGA = 256;
 var HEADERS_TIDSGRANS_MS = 5e3;
