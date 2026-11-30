@@ -1,5 +1,12 @@
 # Ändringar
 
+## 0.4.1
+Kodregelns täckning var för smal: kod som webbläsaren kör (en ändrad `www/…/kort.js`, en ny `www/x.mjs` eller `x.html`, `frontend: extra_module_url`, `lovelace: resources`, `panel_custom`, `.storage/lovelace_resources`) och inloggning med kommando (`homeassistant: auth_providers: - type: command_line`) räknades som vanliga ändringar och gick runt både självskyddet och de tre flaggorna. Rättat:
+- **Filer: tillåtlista i stället för spärrlista.** Kodregeln avgörs FÖRE varje undantag (även `www/`). Bara YAML, JSON och uttalade datatyper är inte körbar kod; allt annat (okänd ändelse, ingen ändelse, `.js/.mjs/.html/.svg/.xml/.py/.sh/.jinja …`, exekverbar bit, och varje fil i `custom_components/`, `appdaemon/`, `custom_templates/` m.fl.) kräver alla tre flaggorna. Ändelsen går inte att lura (versaler, `x.txt.js`, avslutande punkt/blanksteg, Unicode-liknande tecken). `.css` är oklassat.
+- **Konfiguration:** `type:` ELLER `platform:` som är en kodplattform var som helst i trädet; `auth_providers` (`trusted_networks`, `command_line`, `legacy_api_password` kräver alla tre flaggorna; övrigt oklassat), `auth_mfa_modules`, `.storage/auth*`; allt som laddar kod i webbläsaren; `notify` med `platform: file`; `downloader.*`; ett generiskt nät för okända integrationer (nycklar som `command`, `*_bin`, `script_path`; värden som slutar på `.sh`/`.py`/`.js`); `http:` och `allowlist_*` oklassade; ESPHome-C++ oklassat (`!lambda` tillåts i `esphome/`).
+- **Ändringsmedvetenhet:** gammalt och nytt träd jämförs per nyckelväg; orört känsligt kräver inget, tillagt/ändrat/borttaget klassas, ordningen i listor spelar ingen roll.
+- Ett villkor (`condition: template` med `value_template` m.fl.) kör ingenting och ger inte längre oklassat.
+
 ## 0.4.0
 Metodbyte: textgranskningen av filer föll i fyra kontroller i rad på skillnaden mellan hur texten lästes och hur YAML-laddaren tolkar den (senast kompakt JSON i en YAML-fil, och fil mildare än API). Nu **tolkas filen med en riktig YAML-tolk** (paketet `yaml`, låst version, buntat med esbuild; inställt på YAML 1.1 som PyYAML) och det tolkade trädet klassas med exakt samma funktioner som API-vägen (`sekvens()`, måluppslaget, mallregeln, självskyddet, flaggorna):
 - Samma anrop ger samma klass i alla former (API, sparat, fil i blockstil, flödesstil, kompakt JSON, hela dokumentet som en rad, ankare+alias, `<<`, `!include`, paket): ett paritetsprov med 216 anrop i 13 former.

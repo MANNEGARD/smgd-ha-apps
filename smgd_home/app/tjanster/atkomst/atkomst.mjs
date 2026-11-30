@@ -46859,6 +46859,16 @@ var Filer = class {
       return "";
     }
   }
+  /** Har en befintlig fil exekverbar bit? (en sådan fil räknas alltid som körbar kod) */
+  arExekverbar(indata) {
+    try {
+      const { abs } = this.losSokvag(indata, { lank: "nej" });
+      const st = statNull(abs);
+      return !!st && st.isFile() && (st.mode & 73) !== 0;
+    } catch {
+      return false;
+    }
+  }
   /** För granskning av include: filens text om den finns och är en vanlig fil (symlänkar följs inte, inget utanför /config), annars null. Kastar Fel om den är för stor. */
   lasForGranskning(indata) {
     const { abs } = this.losSokvag(indata, { lank: "nej" });
@@ -47200,6 +47210,9 @@ var RADIOHARDVARA = /* @__PURE__ */ new Set(["homeassistant_yellow", "homeassist
 var HJALPARE_WS = /^(input_boolean|input_number|input_select|input_text|input_datetime|input_button|counter|timer|schedule)\/(create|update|delete)$/;
 var BACKUPAPP = /backup/i;
 var KODREGEL = "flaggor";
+var DATAANDELSER = /* @__PURE__ */ new Set(["txt", "md", "csv", "log", "png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "ico", "mp3", "wav", "ogg", "flac", "m4a", "mp4", "webm", "pdf", "woff", "woff2", "ttf", "otf", "db", "sqlite", "sqlite3"]);
+var OKLANDELSER = /* @__PURE__ */ new Set(["css"]);
+var DATAFILNAMN = /* @__PURE__ */ new Set([".gitignore", ".gitattributes"]);
 
 // src/klassa.mjs
 import path4 from "node:path";
@@ -47289,7 +47302,7 @@ function nyckelText(v) {
   throw new FilFel("nyckeln har en typ som inte st\xF6ds");
 }
 var GRANSER = { maxTecken: 1e6, maxNoder: 2e5, maxDjup: 64, maxAlias: 100 };
-function tolkaYaml(text, gr = GRANSER) {
+function tolkaYaml(text, gr = GRANSER, extraTaggar = []) {
   if (typeof text !== "string") throw new FilFel("inneh\xE5llet \xE4r inte text");
   if (text.length > gr.maxTecken) throw new FilFel(`filen \xE4r f\xF6r stor f\xF6r att granskas (\xF6ver ${gr.maxTecken} tecken)`);
   const src = text.charCodeAt(0) === 65279 ? text.slice(1) : text;
@@ -47308,7 +47321,7 @@ function tolkaYaml(text, gr = GRANSER) {
       const rad = e.linePos?.[0]?.line;
       throw new FilFel(`YAML-fel${rad ? ` p\xE5 rad ${rad}` : ""}: ${String(e.message).split("\n")[0]}`);
     }
-    const st = { noder: 0, alias: 0, doc, gr, utanSlutRad: !/\n$/.test(src), langd: src.length };
+    const st = { noder: 0, alias: 0, doc, gr, extra: new Set(extraTaggar.map((t) => `!${t}`)), utanSlutRad: !/\n$/.test(src), langd: src.length };
     ut.push(nod(doc.contents, st, 0));
   }
   return ut;
@@ -47320,7 +47333,7 @@ function skalar(n, st) {
   const tagg = n.tag;
   const text = n.value === null || n.value === void 0 ? "" : String(n.value);
   if (tagg) {
-    if (EGNA_TAGGAR.has(tagg)) return new Tagg(tagg.slice(1), text);
+    if (EGNA_TAGGAR.has(tagg) || st.extra.has(tagg)) return new Tagg(tagg.slice(1), text);
     if (!STD_TAGGAR.has(tagg)) throw new FilFel(`ok\xE4nd tagg ${tagg}: en tagg tolkas aldrig som en vanlig str\xE4ng`);
     if (tagg === "tag:yaml.org,2002:str") return text;
     if (tagg === "tag:yaml.org,2002:int") {
@@ -47479,23 +47492,118 @@ var Resultat = class {
   }
   /** KÖRBAR KOD (shell_command, python_script, pyscript, rest_command, command_line, custom_components, appdaemon, .py/.sh …) kan inte granskas och kan därför också gå förbi självskyddet (stoppa appen via
    *  Supervisorn, återställa en backup, röra radion). Regeln sitter på ETT ställe (KODREGEL i regler.mjs): 'flaggor' = alla tre flaggorna krävs, 'vagra' = vägras helt. */
-  kod(vad) {
+  kod(vad, anledning = "kod") {
     if (KODREGEL === "vagra") {
-      this.neka(`V\xE4grade: ${vad}. K\xF6rbar kod kan inte granskas och kan g\xE5 f\xF6rbi sj\xE4lvskyddet, s\xE5 den v\xE4gras helt.`);
+      this.neka(`V\xE4grade: ${vad}. ${anledning === "auth" ? "\xC4ndring av inloggning" : "K\xF6rbar kod"} kan inte granskas och kan g\xE5 f\xF6rbi sj\xE4lvskyddet, s\xE5 den v\xE4gras helt.`);
       return;
     }
     this.arKod = true;
     this.kodSkal ??= this.p(vad);
-    const skal = `${vad}. K\xD6RBAR KOD KAN INTE GRANSKAS och kan d\xE4rf\xF6r ocks\xE5 g\xE5 f\xF6rbi sj\xE4lvskyddet (stoppa appen via Supervisorn, \xE5terst\xE4lla en backup, r\xF6ra radion); detta \xE4r den enda uttalade v\xE4gen d\xE4r det g\xE4ller. D\xE4rf\xF6r kr\xE4vs alla tre flaggorna`;
+    this.kodText ??= anledning === "auth" ? "\xC4NDRING AV INLOGGNING (auth_providers: trusted_networks, command_line, legacy_api_password ger inloggning utan l\xF6senord eller k\xF6r kommandon) styr vem som blir administrat\xF6r och kan inte bed\xF6mas i sak; det kan d\xE4rf\xF6r ocks\xE5 g\xE5 f\xF6rbi sj\xE4lvskyddet (stoppa appen, \xE5terst\xE4lla en backup, r\xF6ra radion)" : "K\xD6RBAR KOD KAN INTE GRANSKAS och kan d\xE4rf\xF6r ocks\xE5 g\xE5 f\xF6rbi sj\xE4lvskyddet (stoppa appen via Supervisorn, \xE5terst\xE4lla en backup, r\xF6ra radion); detta \xE4r den enda uttalade v\xE4gen d\xE4r det g\xE4ller";
+    const skal = `${vad}. ${this.kodText}. D\xE4rf\xF6r kr\xE4vs alla tre flaggorna`;
     this.kraver(FLAGGOR.radera_backup, skal);
     this.kraver(FLAGGOR.aterstall_backup, skal);
     this.kraver(FLAGGOR.radio, skal);
   }
 };
-var KODFIL = /^(custom_components|python_scripts|pyscript|appdaemon|node-red)\/|\.(py|sh|js|pyc)$|(^|\/)flows(_cred)?\.json$/;
+var KODKATALOGER = /^(custom_components|python_scripts|pyscript|appdaemon|node-red|custom_templates)\//;
+function filTyp(rel, exekverbar = false) {
+  const lc = rel.toLowerCase();
+  if (lc.startsWith(".smgd-kopior/")) return "hoppa";
+  if (KODKATALOGER.test(lc) || /(^|\/)flows(_cred)?\.json$/.test(lc)) return "kod";
+  if (exekverbar) return "kod";
+  const namn = rel.split("/").pop();
+  if (DATAFILNAMN.has(namn.toLowerCase())) return "data";
+  const m = /\.([^.]*)$/.exec(namn);
+  const ext = m ? m[1] : "";
+  if (/[^\x21-\x7e]/.test(ext)) return "kod";
+  const e = ext.toLowerCase();
+  if (/^\.storage\//.test(lc) && !/\.(js|mjs|cjs|ts|html?|xhtml|svg|xml|wasm|py|sh|bash|php|pl|rb|lua|jinja2?|j2)$/.test(lc)) return "json";
+  if (e === "yaml" || e === "yml") return /^esphome\//.test(lc) ? "esphome" : "yaml";
+  if (e === "json") return "json";
+  if (DATAANDELSER.has(e)) return "data";
+  if (OKLANDELSER.has(e)) return "okl";
+  return "kod";
+}
 var KODNYCKLAR = /* @__PURE__ */ new Set(["shell_command", "python_script", "pyscript", "rest_command", "command_line", "appdaemon"]);
 var KODPLATTFORMAR = /* @__PURE__ */ new Set(["command_line", "shell_command", "python_script", "pyscript", "rest_command"]);
-var KODDOMANER = /* @__PURE__ */ new Set(["shell_command", "python_script", "pyscript", "rest_command", "command_line"]);
+var KODNYCKLAR_GENERISKA = /* @__PURE__ */ new Set(["command", "command_on", "command_off", "command_state", "command_open", "command_close", "command_stop", "shell", "executable", "script_path", "python_path", "ffmpeg_bin", "binary", "bin", "exec"]);
+var BROWSERKODNYCKLAR = /* @__PURE__ */ new Set(["extra_module_url", "extra_js_url_es5", "module_url", "js_url", "html_url", "webcomponent_path", "panel_custom"]);
+var KODANDELSE_VARDE = /^\S+\.(sh|bash|py|js|mjs|cjs|pl|rb|php|lua|ps1|bat|cmd|exe)$/i;
+var ESP_NYCKLAR = /* @__PURE__ */ new Set(["lambda", "includes", "external_components", "libraries", "platformio_options", "build_flags", "on_boot"]);
+var kanonO = (v) => JSON.stringify(v, (k, x) => {
+  if (Array.isArray(x)) return x.map((y) => kanonO(y)).sort();
+  if (x && typeof x === "object") return Object.fromEntries(Object.entries(x).sort(([a], [c]) => a < c ? -1 : a > c ? 1 : 0));
+  return x;
+});
+function kanslig(trad, { esphome = false, lovelaceRes = false, authFil = false, lagring = false } = {}) {
+  const ut = [];
+  const hit = (kat, vag, text, v) => ut.push({ kat, vag: vag.join(".").replace(/\.?\[\]/g, "[]"), text, canon: kanonO(v) });
+  if (authFil) hit("authkod", [], "filen styr inloggning och anv\xE4ndare (.storage/auth*)", trad);
+  const LOKAL = (u) => typeof u === "string" && (u.startsWith("/") || /\/local\/|\/hacsfiles\//.test(u));
+  const g\u00E5 = (x, vag, d, forald) => {
+    if (d > 80 || x === null) return;
+    if (typeof x === "string") {
+      if (/\[\[\[[\s\S]*\]\]\]/.test(x)) hit("kod", vag, "JavaScript-mall ([[[ \u2026 ]]]) som k\xF6rs i webbl\xE4saren", x);
+      else if (KODANDELSE_VARDE.test(x)) hit("kod", vag, `v\xE4rdet ${x.slice(0, 60)} pekar p\xE5 en k\xF6rbar fil`, x);
+      return;
+    }
+    if (x instanceof Tagg) {
+      if (esphome && x.namn === "lambda") hit("esp", vag, "lambda (C++ som byggs till firmware)", x);
+      return;
+    }
+    if (typeof x !== "object") return;
+    if (x instanceof Tidsstampel) return;
+    if (Array.isArray(x)) {
+      for (const y of x) g\u00E5(y, [...vag, "[]"], d + 1, forald);
+      return;
+    }
+    const sjalv = vag[vag.length - 1];
+    if (lovelaceRes && typeof x.url === "string" && (x.type !== void 0 || x.res_type !== void 0)) hit(/css/i.test(String(x.type ?? x.res_type)) ? "okl" : "kod", vag, `lovelace-resurs ${x.url.slice(0, 60)} laddar in ${/css/i.test(String(x.type ?? x.res_type)) ? "en stilmall" : "kod i webbl\xE4saren"}`, x);
+    for (const t of ["platform", "type"]) {
+      const v = x[t];
+      if (typeof v === "string" && KODPLATTFORMAR.has(v.toLowerCase())) hit("kod", vag, `${t}: ${v} k\xF6r kommandon eller kod`, x);
+    }
+    if (x.platform === "file" && x.filename !== void 0) hit("kod", vag, "platform: file (notify) skriver godtycklig fil, \xE4ven en .js eller .sh", x);
+    if (x.platform === "file" && x.file_path !== void 0) hit("okl", vag, "platform: file (sensor) l\xE4ser en godtycklig fil", x);
+    if (typeof x.type === "string" && /^(iframe|webpage)$/i.test(x.type) && LOKAL(x.url)) hit("kod", vag, `kort av typen ${x.type} mot ${x.url.slice(0, 60)} (samma origin: kod k\xF6rs i webbl\xE4saren)`, x);
+    for (const [k, v] of Object.entries(x)) {
+      const lk = k.toLowerCase();
+      const v2 = [...vag, k];
+      if (STEGDATA.has(lk) && !(lagring && lk === "data")) continue;
+      if (KODNYCKLAR.has(lk)) hit("kod", v2, `${k} definierar eller anropar k\xF6rbar kod`, v);
+      if (KODNYCKLAR_GENERISKA.has(lk) || /_bin$/.test(lk)) {
+        if (v !== null && v !== void 0 && v !== "") hit("kod", v2, `${k} pekar p\xE5 ett kommando eller en k\xF6rbar fil`, v);
+      }
+      if (BROWSERKODNYCKLAR.has(lk)) hit("kod", v2, `${k} laddar in kod i webbl\xE4saren`, v);
+      if (lk === "resources" && /^lovelace$/i.test(String(vag[vag.length - 1] ?? "")) && Array.isArray(v) && v.length) {
+        for (const r of v) hit(r && typeof r === "object" && /css/i.test(String(r.type ?? "")) ? "okl" : "kod", v2, `lovelace: resources laddar in ${r && typeof r === "object" && /css/i.test(String(r.type ?? "")) ? "en stilmall" : "kod i webbl\xE4saren"}`, r);
+      }
+      if (lk === "panel_iframe" && v !== null && typeof v === "object") {
+        for (const [pn, pv] of Object.entries(v)) if (pv && typeof pv === "object") hit(LOKAL(pv.url) ? "kod" : "okl", [...v2, pn], `panel_iframe mot ${String(pv.url).slice(0, 60)}${LOKAL(pv.url) ? " (samma origin: kod k\xF6rs i webbl\xE4saren)" : " (extern sida i Home Assistants gr\xE4nssnitt)"}`, pv);
+      }
+      if (lk === "auth_providers" || lk === "auth_mfa_modules") {
+        let kat = "auth";
+        const typer = (Array.isArray(v) ? v : [v]).map((e) => e && typeof e === "object" ? String(e.type ?? "").toLowerCase() : "");
+        if (lk === "auth_providers" && typer.some((t) => KODPLATTFORMAR.has(t))) kat = "kod";
+        else if (lk === "auth_providers" && typer.some((t) => ["trusted_networks", "legacy_api_password", "insecure_example"].includes(t))) kat = "authkod";
+        hit(kat, v2, `${k} styr vem som blir administrat\xF6r${kat === "kod" ? " och k\xF6r ett kommando vid varje inloggning" : ""}`, v);
+      }
+      if (lk === "http" && v !== null && typeof v === "object" && !Array.isArray(v) && (vag.length === 0 || vag.length === 3 && vag[0] === "homeassistant" && vag[1] === "packages")) hit("http", v2, "http: styr vilka adresser och proxyer som sl\xE4pps in (trusted_proxies, use_x_forwarded_for, cors_allowed_origins, ip_ban_enabled, login_attempts_threshold \u2026)", v);
+      if (/^homeassistant$/.test(lk) && v && typeof v === "object" && !Array.isArray(v)) {
+        for (const n of ["allowlist_external_dirs", "allowlist_external_urls", "media_dirs"]) if (v[n] !== void 0) hit("okl", [...v2, n], `${n} vidgar vilka kataloger och adresser Home Assistant f\xE5r skriva till och l\xE4sa fr\xE5n (t.ex. notify.file, downloader)`, v[n]);
+      }
+      if (lk === "downloader" && vag.length === 0) hit("okl", v2, "downloader laddar ner filer till disk (en .js under www/ blir k\xF6rbar webbl\xE4sarkod)", v);
+      if (esphome && ESP_NYCKLAR.has(lk)) hit("esp", v2, `${k} (C++ som byggs till firmware p\xE5 enheten)`, v);
+      g\u00E5(v, v2, d + 1, lk);
+    }
+  };
+  g\u00E5(trad, [], 0, null);
+  return ut;
+}
+var kansligaAv = (docs, opts) => docs.flatMap((d) => kanslig(d, opts));
+var KANSLIG_ANLEDNING = { auth: "\xE4ndring av inloggning (auth_providers/auth_mfa_modules) styr vem som blir administrat\xF6r", http: "\xE4ndring av http: kan \xF6ppna eller l\xE5sa \xE5tkomsten", okl: "\xE4ndring som kan vidga vad Home Assistant f\xE5r l\xE4sa, skriva eller ladda ner", esp: "\xE4ndring i C++ (lambda m.m.) som byggs till firmware" };
+var KODDOMANER = /* @__PURE__ */ new Set(["shell_command", "python_script", "pyscript", "rest_command", "command_line", "downloader"]);
 var DASH_ATGARDER = /* @__PURE__ */ new Set(["call-service", "perform-action", "toggle", "more-info", "navigate", "url", "none", "assist", "fire-dom-event", "tap", "hold"]);
 var STEGDATA = /* @__PURE__ */ new Set(["data", "data_template", "service_data", "target", "variables", "trigger_variables", "fields", "trigger", "triggers", "condition", "conditions"]);
 var TEXTMARKORER = /* @__PURE__ */ new Set(["action", "service", "service_template", "action_template", "perform_action"]);
@@ -47542,11 +47650,12 @@ function andratTrad(ny2, gam) {
   if (kanon(ny2) === kanon(gam)) return PRUNAD;
   if (Array.isArray(ny2) && Array.isArray(gam)) {
     const gs = new Set(gam.map(kanon));
-    return ny2.filter((x) => !gs.has(kanon(x)));
+    const f = ny2.filter((x) => !gs.has(kanon(x)));
+    return f.length ? f : PRUNAD;
   }
   const arMap = (x) => x !== null && typeof x === "object" && !Array.isArray(x) && !(x instanceof Tagg) && !(x instanceof Tidsstampel);
   if (arMap(ny2) && arMap(gam)) {
-    if (arStegLik(ny2) || ny2.use_blueprint !== void 0) return ny2;
+    if (arStegLik(ny2) || ny2.use_blueprint !== void 0 || ["platform", "type"].some((t) => typeof ny2[t] === "string" && KODPLATTFORMAR.has(ny2[t].toLowerCase()))) return ny2;
     const ut = /* @__PURE__ */ Object.create(null);
     for (const [k, v] of Object.entries(ny2)) {
       if (!(k in gam)) ut[k] = v;
@@ -48059,22 +48168,28 @@ var Klassare = class {
    *  blueprint-definitioner, template-entiteters åtgärdsblock (turn_on, turn_off, press, set_value …), intent_script, universal media_player (commands), instrumentpaneler (tap_action med
    *  call-service/perform-action, klassade som ett sparat skript), homeassistant: packages: (rekursivt) och allt som dras in med !include* (läses och klassas, högst 4 nivåer, 50 filer).
    *  Okända strukturer genomsöks generiskt: allt som ser ut som ett tjänsteanrop klassas som ett steg; hittas inget är det en vanlig konfigändring (c). */
-  async granskaFil(b, rel, gammalt, nytt, { etikett = rel } = {}) {
-    const r = rel.toLowerCase();
-    if (/^www\//.test(r) || r.startsWith(".smgd-kopior/")) return;
-    if (KODFIL.test(r)) {
-      b.kod(`${etikett}: k\xF6rbar kod (${/\.(py|sh|js|pyc)$/.test(r) ? "skriptfil" : "kodmapp eller fl\xF6de"}) skrivs`);
+  async granskaFil(b, rel, gammalt, nytt, { etikett = rel, exekverbar = false } = {}) {
+    const typ = filTyp(rel, exekverbar);
+    if (typ === "hoppa") return;
+    if (typ === "kod") {
+      b.kod(`${etikett}: k\xF6rbar kod (${exekverbar ? "filen har exekverbar bit" : KODKATALOGER.test(rel.toLowerCase()) ? "kodkatalog" : "filtypen st\xE5r inte p\xE5 listan \xF6ver datatyper"}) skrivs`);
       return;
     }
-    const arYaml = /\.ya?ml$/.test(r);
-    const arJson = /\.json$/.test(r) || /^\.storage\//.test(r);
-    if (!(arYaml || arJson || /^(blueprints|packages)\//.test(r))) return;
-    const tolka = (text) => arJson && !arYaml ? [JSON.parse(text)] : tolkaYaml(text);
+    if (typ === "data") return;
+    if (typ === "okl") {
+      b.okl(`${etikett}: en stilmall kan inte k\xF6ra kod men kan l\xE4sa in externa resurser`);
+      return;
+    }
+    const arJson = typ === "json";
+    const lc = rel.toLowerCase();
+    const esphome = typ === "esphome";
+    const extra = esphome ? ["lambda", "extend", "remove"] : [];
+    const tolka = (text) => arJson ? [JSON.parse(text)] : tolkaYaml(text, void 0, extra);
     let docs;
     try {
       docs = tolka(String(nytt));
     } catch (e) {
-      b.neka(`V\xE4grade: ${etikett} g\xE5r inte att tolka som ${arJson && !arYaml ? "JSON" : "YAML"} (${e instanceof FilFel ? e.message : "syntaxfel"}). En fil som inte g\xE5r att tolka skrivs inte.`);
+      b.neka(`V\xE4grade: ${etikett} g\xE5r inte att tolka som ${arJson ? "JSON" : "YAML"} (${e instanceof FilFel ? e.message : "syntaxfel"}). En fil som inte g\xE5r att tolka skrivs inte.`);
       return;
     }
     let gamla = null;
@@ -48083,27 +48198,64 @@ var Klassare = class {
     } catch {
       gamla = null;
     }
-    const ctx = { djup: 0, sedda: /* @__PURE__ */ new Set() };
-    const andrad = docs.map((d, i) => gamla && gamla[i] !== void 0 ? andratTrad(d, gamla[i]) : d);
-    const rolle = filRoll(r);
-    const bud = { filer: 0, tecken: 0 };
-    for (let i = 0; i < andrad.length; i++) {
-      if (andrad[i] === PRUNAD) continue;
-      let trad;
-      try {
-        trad = await this.expanderaInclude(b, andrad[i], rel, 0, bud);
-      } catch (e) {
-        b.neka(`V\xE4grade: ${etikett}: ${e instanceof FilFel ? e.message : "include kunde inte l\xE4sas s\xE4kert"}.`);
-        return;
-      }
-      trad = taggTillMall(trad);
-      b.plats = etikett;
-      try {
-        await this.klassaTrad(b, trad, { rel: etikett, rolle, ctx });
+    const opts = { esphome, lagring: /^\.storage\//.test(lc), lovelaceRes: lc === ".storage/lovelace_resources", authFil: /^\.storage\/auth(_provider\..*)?$/.test(lc) };
+    b.plats = etikett;
+    try {
+      const antal = (l) => {
+        const m = /* @__PURE__ */ new Map();
+        for (const h of l) {
+          const k = `${h.kat}|${h.vag}|${h.canon}`;
+          m.set(k, (m.get(k) ?? 0) + 1);
+        }
+        return m;
+      };
+      const minus = (hits, m) => {
+        const kvar = new Map(m);
+        const ut = [];
+        for (const h of hits) {
+          const k = `${h.kat}|${h.vag}|${h.canon}`;
+          if ((kvar.get(k) ?? 0) > 0) kvar.set(k, kvar.get(k) - 1);
+          else ut.push(h);
+        }
+        return ut;
+      };
+      const hNy = kansligaAv(docs, opts);
+      const hGam = gamla ? kansligaAv(gamla, opts) : [];
+      this.tillampaKansliga(b, minus(hNy, antal(hGam)), etikett, false);
+      this.tillampaKansliga(b, minus(hGam, antal(hNy)), etikett, true);
+      const ctx = { djup: 0, sedda: /* @__PURE__ */ new Set() };
+      const andrad = docs.map((d, i) => gamla && gamla[i] !== void 0 ? andratTrad(d, gamla[i]) : d);
+      const rolle = esphome ? "esphome" : filRoll(lc);
+      const bud = { filer: 0, tecken: 0 };
+      for (let i = 0; i < andrad.length; i++) {
+        if (andrad[i] === PRUNAD) continue;
+        let trad;
+        try {
+          trad = await this.expanderaInclude(b, andrad[i], rel, 0, bud);
+        } catch (e) {
+          b.neka(`V\xE4grade: ${etikett}: ${e instanceof FilFel ? e.message : "include kunde inte l\xE4sas s\xE4kert"}.`);
+          return;
+        }
+        this.tillampaKansliga(b, minus(kansligaAv([trad], opts), antal(kansligaAv([andrad[i]], opts))), etikett, false);
+        trad = taggTillMall(trad);
+        if (rolle !== "esphome") await this.klassaTrad(b, trad, { rel: etikett, rolle, ctx });
         await this.textNat(b, trad, etikett);
-      } finally {
-        b.plats = "";
       }
+    } finally {
+      b.plats = "";
+    }
+  }
+  /** Tillämpa reglerna för känsliga träffar (kod/inloggning/http/…): ETT ställe. `borttagen`: träffen fanns i den gamla filen men inte i den nya. */
+  tillampaKansliga(b, hits, vad, borttagen) {
+    const sedda = /* @__PURE__ */ new Set();
+    for (const h of hits) {
+      const nyckel = `${h.kat}|${h.vag}|${h.canon}|${borttagen}`;
+      if (sedda.has(nyckel)) continue;
+      sedda.add(nyckel);
+      const text = `${vad}: ${h.vag || "filen"}: ${h.text}${borttagen ? " (BORTTAGEN eller \xE4ndrad: en \xE4ndring i det k\xE4nsliga klassas, \xE4ven en borttagning)" : ""}`;
+      if (h.kat === "kod") b.kod(text, "kod");
+      else if (h.kat === "authkod") b.kod(text, "auth");
+      else b.okl(`${text}: ${KANSLIG_ANLEDNING[h.kat] ?? KANSLIG_ANLEDNING.okl}`);
     }
   }
   /** Läs och tolka filerna som dras in med !include* (ersätter taggen med innehållet). Inom config-roten, högst 4 nivåer, 50 filer, 2 MB totalt: över taket eller utanför roten vägras. */
@@ -48232,8 +48384,6 @@ var Klassare = class {
       for (const x of nod2) await this.hittaAtgarder(b, x, ctx, vad, d + 1);
       return;
     }
-    for (const k of Object.keys(nod2)) if (KODNYCKLAR.has(k)) b.kod(`${vad}: ${k} definierar eller anropar k\xF6rbar kod`);
-    if (typeof nod2.platform === "string" && KODPLATTFORMAR.has(nod2.platform.toLowerCase())) b.kod(`${vad}: plattformen ${nod2.platform} k\xF6r kommandon`);
     if (nod2.use_blueprint !== void 0) {
       await this.sparatInnehall(b, nod2.sequence !== void 0 ? "script" : "automation", nod2, ctx, vad);
       return;
@@ -48781,6 +48931,7 @@ var Klassare = class {
       "id",
       "scene"
     ]);
+    if (nod2.condition !== void 0 && !["action", "service", "perform_action", "sequence", "choose", "parallel", "repeat", "then", "else", "event", "domain", "scene", "service_template", "action_template"].some((k) => nod2[k] !== void 0)) return;
     if ("service_template" in nod2 || "action_template" in nod2) {
       b.neka("V\xE4grade: service_template i skriptet kan inte klassas (dom\xE4nen kan vara appen sj\xE4lv).");
       return;
@@ -49173,7 +49324,7 @@ function andraVerktyg({ ha, filer, cfg: cfg2, backup, egen: egen2 }) {
     if (b.nekad) throw nekad(b.nekad);
     if (b.arKod) {
       const saknas = [FLAGGOR.radera_backup, FLAGGOR.aterstall_backup, FLAGGOR.radio].filter((f) => a[f] !== true);
-      if (saknas.length) throw nekad(`V\xE4grade: ${b.kodSkal}. K\xD6RBAR KOD KAN INTE GRANSKAS och kan d\xE4rf\xF6r ocks\xE5 g\xE5 f\xF6rbi sj\xE4lvskyddet (stoppa appen via Supervisorn, \xE5terst\xE4lla en backup, r\xF6ra radion); detta \xE4r den enda uttalade v\xE4gen d\xE4r det g\xE4ller. Anropet kr\xE4ver d\xE4rf\xF6r ALLA TRE flaggorna bekrafta_radera_backup: true, bekrafta_aterstall_backup: true och bekrafta_radio: true ut\xF6ver \xE4garens ja (saknas: ${saknas.join(", ")}). Inget gjordes.`);
+      if (saknas.length) throw nekad(`V\xE4grade: ${b.kodSkal}. ${b.kodText}. Anropet kr\xE4ver d\xE4rf\xF6r ALLA TRE flaggorna bekrafta_radera_backup: true, bekrafta_aterstall_backup: true och bekrafta_radio: true ut\xF6ver \xE4garens ja (saknas: ${saknas.join(", ")}). Inget gjordes.`);
     }
     for (const f of b.krav) kravFlagga(a, f, `${TEXT_FLAGGA[f]}${b.skal.get(f) ? ` Avg\xF6rande: ${b.skal.get(f)}.` : ""}`);
     if (b.oklassat.length && a.bekrafta_oklassat !== true) {
@@ -49195,7 +49346,7 @@ function andraVerktyg({ ha, filer, cfg: cfg2, backup, egen: egen2 }) {
   async function skrivMedSkydd(ctx, a, forbered, gor, nytt = null) {
     const P = forbered();
     if (arRadioFil(P.rel)) kravFlagga(a, FLAGGOR.radio, `${P.rel} h\xF6r till radions lagring.`);
-    if (nytt !== null) await klassa(a, (k, b) => k.granskaFil(b, P.rel, filer.gammaltInnehall(P.rel), nytt(P)));
+    if (nytt !== null) await klassa(a, (k, b) => k.granskaFil(b, P.rel, filer.gammaltInnehall(P.rel), nytt(P), { exekverbar: filer.arExekverbar(P.rel) }));
     if (arCentralFil(P.rel)) ctx.backup = await backup.sakra(`\xE4ndring av ${P.rel}`);
     const r = gor(P);
     return { ...r, backup: ctx.backup ?? null, konfigurationskontroll: await konfigKontroll() };
@@ -49489,7 +49640,7 @@ var EgenApp = class {
 };
 
 // src/server.mjs
-var VERSION = "0.4.0";
+var VERSION = "0.4.1";
 var MAX_ANSLUTNINGAR = 64;
 var MAX_OVRIGA = 256;
 var HEADERS_TIDSGRANS_MS = 5e3;
