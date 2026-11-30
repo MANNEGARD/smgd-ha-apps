@@ -39923,6 +39923,98 @@ var Resultat = class {
   }
 };
 var ny = () => new Resultat();
+var utanKommentar = (l) => {
+  let q = null;
+  for (let i = 0; i < l.length; i++) {
+    const c = l[i];
+    if (q) {
+      if (c === q) q = null;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      q = c;
+      continue;
+    }
+    if (c === "#" && (i === 0 || /\s/.test(l[i - 1]))) return l.slice(0, i);
+  }
+  return l;
+};
+var indragAv = (l) => l.length - l.trimStart().length;
+var blueprintRegioner = (rader) => {
+  const ut = [];
+  for (let i = 0; i < rader.length; i++) {
+    const rad = utanKommentar(rader[i]);
+    const m = /use_blueprint["']?\s*:/.exec(rad);
+    if (!m) continue;
+    const kol = m.index;
+    const rest = rad.slice(m.index + m[0].length);
+    let slut = i;
+    let text = rest;
+    const forsta = rest.trim();
+    if (/^[{[]/.test(forsta.replace(/^(?:&\S+\s*)?/, ""))) {
+      let djup = 0;
+      let q = null;
+      let klar = false;
+      for (let j = i; j < rader.length && !klar; j++) {
+        const rj = j === i ? rest : utanKommentar(rader[j]);
+        if (j !== i) text += "\n" + rj;
+        for (const c of rj) {
+          if (q) {
+            if (c === q) q = null;
+            continue;
+          }
+          if (c === '"' || c === "'") q = c;
+          else if (c === "{" || c === "[") djup += 1;
+          else if (c === "}" || c === "]") {
+            djup -= 1;
+            if (djup <= 0) {
+              klar = true;
+              break;
+            }
+          }
+        }
+        slut = j;
+      }
+      if (!klar) {
+        text += "\n" + rader.slice(slut + 1).map(utanKommentar).join("\n");
+        slut = rader.length - 1;
+      }
+    } else {
+      let j = i + 1;
+      while (j < rader.length && (rader[j].trim() === "" || indragAv(rader[j]) > kol)) {
+        text += "\n" + utanKommentar(rader[j]);
+        slut = j;
+        j += 1;
+      }
+    }
+    ut.push({ start: i, slut, text });
+  }
+  return ut;
+};
+var tokenisera = (text) => {
+  const MAL = /* @__PURE__ */ new Set(["entity_id", "device_id", "area_id", "label_id", "floor_id", "target", "entities", "entity"]);
+  const APP = /* @__PURE__ */ new Set(["addon", "app", "slug"]);
+  const SVC = /* @__PURE__ */ new Set(["action", "service", "service_template", "action_template"]);
+  const ren = String(text).replace(/\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\}|\{#[\s\S]*?#\}/g, " __mall__ ").replace(/(^|[\s:,[{])[&!][A-Za-z0-9_\-]+/g, "$1 ").replace(/<<\s*:/g, " ");
+  const ut = [];
+  let lage = null;
+  const re = /["']?([A-Za-z0-9_][A-Za-z0-9_.\-]*)["']?(\s*:(?=\s|$))?/g;
+  let m;
+  while ((m = re.exec(ren)) !== null) {
+    const orig = m[1];
+    const t = orig.toLowerCase();
+    const nyckel = !!m[2];
+    if (nyckel) {
+      const tidigare = lage;
+      lage = MAL.has(t) ? "mal" : APP.has(t) ? "app" : SVC.has(t) ? "svc" : "annat";
+      if (tidigare === "mal" && !MAL.has(t) && !APP.has(t) && !SVC.has(t) && /^[a-z0-9_]+\.[a-z0-9_]+$/.test(t)) {
+        ut.push({ t: orig, l: t, nyckel: true, lage: "mal" });
+        lage = "mal";
+      } else ut.push({ t: orig, l: t, nyckel: true, lage });
+    } else ut.push({ t: orig, l: t, nyckel: false, lage });
+  }
+  return ut;
+};
 var Klassare = class {
   constructor(k) {
     this.k = k;
@@ -40386,18 +40478,26 @@ var Klassare = class {
     let egnaEnt = null;
     const indrag = (l) => l.length - l.trimStart().length;
     const bpBlock = new Array(rader.length).fill(null);
-    for (let i = 0; i < rader.length; i++) {
-      if (!/use_blueprint["']?\s*:/.test(rader[i])) continue;
-      const rot = indrag(rader[i].replace(/^(\s*)-\s/, "$1  "));
-      let j = i + 1;
-      while (j < rader.length && (rader[j].trim() === "" || indrag(rader[j]) > rot)) j++;
-      const txt = rader.slice(i, j).join("\n").toLowerCase();
-      for (let k = i; k < j; k++) bpBlock[k] = txt;
+    const bpRegioner = blueprintRegioner(rader);
+    for (const r2 of bpRegioner) {
+      const txt = rader.slice(r2.start, r2.slut + 1).join("\n").toLowerCase();
+      for (let k = r2.start; k <= r2.slut; k++) bpBlock[k] = txt;
     }
     const FALTNYCKEL = /^\s*(?:-\s*)*["']?([a-z_][a-z0-9_]*)["']?\s*:/;
     const MALNYCKLAR = /* @__PURE__ */ new Set(["entity_id", "device_id", "area_id", "label_id", "floor_id", "target", "entities", "entity", "service", "action", "addon", "app", "slug"]);
     const faltFor = (i) => {
       const t0 = rader[i].toLowerCase();
+      {
+        const nycklar = [];
+        const re = /\{\{|\{%/g;
+        let mm;
+        while ((mm = re.exec(t0)) !== null) {
+          const fore = [...t0.slice(0, mm.index).matchAll(/["']?([a-z_][a-z0-9_]*)["']?\s*:/g)];
+          if (fore.length) nycklar.push(MALNYCKLAR.has(fore[fore.length - 1][1]) ? "mal" : "annat");
+        }
+        if (nycklar.includes("mal")) return "mal";
+        if (nycklar.length && nycklar.every((x) => x === "annat")) return "annat";
+      }
       if (/(?:^|[\s{,"'-])(entity_id|device_id|area_id|label_id|floor_id|target|entities|entity|service|action|addon|app|slug)["']?\s*:/.test(t0)) return "mal";
       const m0 = FALTNYCKEL.exec(t0);
       if (m0) return MALNYCKLAR.has(m0[1]) ? "mal" : "annat";
@@ -40409,13 +40509,8 @@ var Klassare = class {
       }
       return "okant";
     };
-    const bpIdn = [];
     for (let i = 0; i < rader.length; i++) {
       const t = rader[i].trim();
-      if (bpBlock[i] !== null && t && !t.startsWith("#") && !gamla.has(t)) {
-        const v = t.replace(/^(?:-\s*)+/, "").replace(/^["']?[A-Za-z_][A-Za-z0-9_]*["']?\s*:\s*/, "").replace(/^[\[{]|[\]}]$/g, "");
-        for (const part of v.split(/,\s*(?![^"']*["'](?:,|$))/)) bpIdn.push(part.replace(/^["']|["']$/g, "").replace(/^[A-Za-z_][A-Za-z0-9_]*\s*:\s*/, "").replace(/^["']|["']$/g, ""));
-      }
       if (!t || t.startsWith("#") || gamla.has(t)) continue;
       const hit = `${etikett}:${i + 1}: ${t.length > 90 ? t.slice(0, 90) + "\u2026" : t}`;
       const lc = t.toLowerCase();
@@ -40479,7 +40574,92 @@ var Klassare = class {
         for (const id of egnaEnt) if (lc.includes(id)) b.neka(`V\xE4grade: ${hit} n\xE4mner appens egen entitet ${id}.`);
       }
     }
-    if (bpIdn.length) await this.idNat(b, bpIdn, `${etikett}: use_blueprint-indata`, { djup: 0, sedda: /* @__PURE__ */ new Set() });
+    const ctx0 = { djup: 0, sedda: /* @__PURE__ */ new Set() };
+    const radNy = (k) => {
+      const t = rader[k].trim();
+      return t && !t.startsWith("#") && !gamla.has(t);
+    };
+    const ankare = /* @__PURE__ */ new Map();
+    for (let i = 0; i < rader.length; i++) {
+      const m = /&([A-Za-z0-9_-]+)\s*(.*)$/.exec(utanKommentar(rader[i]));
+      if (!m) continue;
+      let txt = m[2];
+      const ind = indragAv(rader[i].replace(/^(\s*)-\s/, "$1  "));
+      for (let j = i + 1; j < rader.length && (rader[j].trim() === "" || indragAv(rader[j]) > ind); j++) txt += "\n" + utanKommentar(rader[j]);
+      ankare.set(m[1], txt);
+    }
+    const expandera = (txt) => {
+      let ut = txt;
+      for (let r2 = 0; r2 < 3; r2++) ut = ut.replace(/(^|[\s:,[{])\*([A-Za-z0-9_-]+)/g, (all, fore, n) => {
+        if (ankare.has(n)) return `${fore} ${ankare.get(n)} `;
+        b.okl(`${etikett}: aliaset *${n} har ingen definition i filen och kan inte granskas`);
+        return all;
+      });
+      return ut;
+    };
+    const SPEC = /^(use_blueprint|path|input|id|alias)$/;
+    for (const r2 of bpRegioner) {
+      if (!rader.slice(r2.start, r2.slut + 1).some((_, k) => radNy(r2.start + k))) continue;
+      const toks = tokenisera(expandera(r2.text)).filter((x) => x.l !== "__mall__" && !SPEC.test(x.l)).map((x) => x.t);
+      const tmpl = /\{\{|\{%/.test(r2.text);
+      if (tmpl) b.neka(`V\xE4grade: ${etikett}:${r2.start + 1}: mall i indata till en blueprint; vad blueprinten g\xF6r med v\xE4rdet g\xE5r inte att avg\xF6ra (sj\xE4lvskydd).`);
+      await this.idNat(b, toks, `${etikett}:${r2.start + 1}: use_blueprint-indata`, ctx0);
+    }
+    const ARSTART = /^\s*-\s+(?:["']?[A-Za-z_][\w.-]*["']?\s*:|[{[])/;
+    const stegAv = new Array(rader.length).fill(-1);
+    const stack = [];
+    for (let i = 0; i < rader.length; i++) {
+      if (!rader[i].trim()) continue;
+      const ind = indragAv(rader[i]);
+      while (stack.length && stack[stack.length - 1].ind >= ind) stack.pop();
+      if (ARSTART.test(rader[i])) {
+        stegAv[i] = i;
+        stack.push({ ind, i });
+      } else stegAv[i] = stack.length ? stack[stack.length - 1].i : -1;
+    }
+    const steg = /* @__PURE__ */ new Map();
+    for (let i = 0; i < rader.length; i++) {
+      const k = stegAv[i];
+      if (!steg.has(k)) steg.set(k, []);
+      steg.get(k).push(i);
+    }
+    for (const [k, idx] of steg) {
+      if (mjuk || !idx.some(radNy)) continue;
+      const text = expandera(idx.map((j) => utanKommentar(rader[j])).join("\n"));
+      const rubrik = `${etikett}:${(idx.find(radNy) ?? idx[0]) + 1}`;
+      const toks = tokenisera(text);
+      const svc = toks.filter((x) => x.lage === "svc" && !x.nyckel && /^[a-z0-9_]+\.[a-z0-9_]+$/.test(x.l)).map((x) => ({ ...x, t: x.l }));
+      const appTok = toks.filter((x) => x.lage === "app" && !x.nyckel).map((x) => x.l);
+      const malTok = toks.filter((x) => x.lage === "mal" && x.l !== "__mall__" && !/^(entity_id|device_id|area_id|label_id|floor_id|target|entities|entity)$/.test(x.l)).map((x) => x.t);
+      const sjalvSteg = svc.some((x) => SJALVBERORANDE.has(x.t.split(".")[0]) || x.t.startsWith("hassio.")) || /\b(update|switch|button|homeassistant|scene|hassio)\.[a-z0-9_]+/.test(text.toLowerCase().replace(/\{\{[\s\S]*?\}\}/g, ""));
+      for (const x of toks) {
+        if (x.l !== "__mall__") continue;
+        if (x.lage === "svc") b.neka(`V\xE4grade: ${rubrik} (mall i ett tj\xE4nstenamn; dom\xE4nen kan vara appen sj\xE4lv)`);
+        else if ((x.lage === "mal" || x.lage === "app" || x.lage === null) && sjalvSteg) b.neka(`V\xE4grade: ${rubrik} (mall i ett m\xE5l eller en app, eller i ett f\xE4lt som inte g\xE5r att avg\xF6ra, i ett steg som kan r\xF6ra appen sj\xE4lv)`);
+        else if (x.lage === "mal" || x.lage === "app") b.okl(`${rubrik} (mall i m\xE5let kan inte sl\xE5s upp)`);
+      }
+      for (const x of svc) {
+        const [d, sv] = x.t.split(".");
+        if (arRadioDoman(d)) b.kraver(FLAGGOR.radio, rubrik);
+        if (d === "hassio") {
+          if (/^restore_/.test(sv)) b.kraver(FLAGGOR.aterstall_backup, rubrik);
+          else if (/^(addon|app)_/.test(sv)) {
+            const bokstavligt = appTok.length > 0 && !appTok.includes("__mall__") && appTok.every((a) => a !== "self" && egen2 && a !== egen2);
+            if (!bokstavligt) b.neka(`V\xE4grade: ${rubrik} (hassio.${sv}: m\xE5lappen \xE4r inte ett bokstavligt annat slug i samma steg, och appen sj\xE4lv kan inte uteslutas)`);
+            else if (appTok.some((a) => arRadioTillagg(a)) && /_(update|stdin)\b/.test(sv)) b.kraver(FLAGGOR.radio, rubrik);
+          } else if (!/^(backup_(full|partial|remove))$/.test(sv)) {
+            if (/^(host|mount|backup)_/.test(sv)) b.okl(`${rubrik} (hassio.${sv}: ok\xE4nd hassio-tj\xE4nst)`);
+            else b.neka(`V\xE4grade: ${rubrik} (hassio.${sv}: ok\xE4nd hassio-tj\xE4nst; hassio kan r\xF6ra appen sj\xE4lv)`);
+          }
+        }
+        if (d === "mqtt" && sv === "publish" && toks.some((y) => y.l === "__mall__" && y.lage === "annat")) {
+        }
+      }
+      if (sjalvSteg) {
+        const ids = malTok.filter((t) => t !== "__mall__");
+        if (ids.length) await this.idNat(b, ids, `${rubrik} (m\xE5l)`, ctx0);
+      }
+    }
   }
   // ---------- tjänsteanrop ----------
   /** Klassa ett tjänsteanrop. `kallor`: [data, data_template, service_data, target …] (alla slås ihop som Home Assistant gör; varje källa granskas dessutom för sig). */
@@ -41634,7 +41814,7 @@ var EgenApp = class {
 };
 
 // src/server.mjs
-var VERSION = "0.3.6";
+var VERSION = "0.3.7";
 var MAX_ANSLUTNINGAR = 64;
 var MAX_OVRIGA = 256;
 var HEADERS_TIDSGRANS_MS = 5e3;

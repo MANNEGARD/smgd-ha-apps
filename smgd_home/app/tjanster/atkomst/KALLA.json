@@ -3,11 +3,11 @@
   "filer": {
     "atkomst.mjs": {
       "fran": "nuc/home/atkomst (src/*.mjs, package.json, package-lock.json, bygg.sh) via bygg.sh",
-      "commit": "fc0a6bfd475ceb8be75e5aa0c4951f9705d9b4c2",
+      "commit": null,
       "senaste_commit_som_ror_kallan": "fc0a6bfd475ceb8be75e5aa0c4951f9705d9b4c2",
-      "kallan_ocommittad": false,
-      "kalla_sha256": "6030fc4132d1d4b71844b8647cb512a78372eda9d842bcaed6a8b0f57ae21778",
-      "sha256": "bb221e236000a64db6349739bea05b3edf0167525e920cf51bad10d4f83d98a4",
+      "kallan_ocommittad": true,
+      "kalla_sha256": "a96977292e8639e509fe68a0ab13540c58e5cf116528ced31fc56b0e2a2b1eba",
+      "sha256": "49bcc373f19abdac2630d1add5c4b20f8e7167d42b4675476a81691edeeed20e",
       "byggverktyg": {
         "esbuild": "0.25.12",
         "@modelcontextprotocol/sdk": "1.32.2",

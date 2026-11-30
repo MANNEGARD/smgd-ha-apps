@@ -1,5 +1,8 @@
 # Ändringar
 
+## 0.3.7
+Åttonde kontrollen: en blueprint-användning i flödesstil på en rad i en fil (`use_blueprint: {path: x.yaml, input: {d: <egen enhet>}}`) gick förbi id-uppslaget eftersom indata delades upp per rad. Filgranskningen läser nu blueprint-regioner och steg oberoende av YAML-form: varje ordliknande token i en `use_blueprint`-region (även flödesstil över flera rader, citat, ankare/alias, `<<:`, flerradiga skalärer, kommentarer, flera dokument) slås upp som id, och i ett steg som kan röra appen slås målens tokens upp (egen app, radio, `all`, okänt id i känslig domän). Tjänstenamn, app/slug och mallar i ett steg avgörs av nyckeln före (inte radens form). Dokumenterat vad som kan ge falsk vägran.
+
 ## 0.3.6
 Sjunde kontrollen: `all` som blueprint-indata (`e: all`, `ALL`, ` all `, i lista, kommaseparerat) slogs inte upp och släpptes igenom med bara `bekrafta_oklassat`, trots att en blueprint kan använda det som mål för `update.install`. Nu vägras `all` överallt där indata genomsöks (utom i `variables`/`fields` i vanliga skript); `none` är ofarligt. Ett objekt `{entity_id: all}` vägrades redan av måluppslaget (nu provat). Id:n som nycklar i ett objekt i indata slås också upp. Dokumentationen förtydligad om blueprints mot id-lösa entiteter och Zigbee-enheter.
 
