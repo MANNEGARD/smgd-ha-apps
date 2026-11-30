@@ -3,9 +3,9 @@
   "filer": {
     "atkomst.mjs": {
       "fran": "nuc/home/atkomst (src/*.mjs, package.json, package-lock.json, bygg.sh) via bygg.sh",
-      "commit": null,
-      "senaste_commit_som_ror_kallan": "3e42cff493ca51c32dd927ee041d73d1c50bc1f7",
-      "kallan_ocommittad": true,
+      "commit": "dfc69ec35709b0e613e803611acefcbbd5114631",
+      "senaste_commit_som_ror_kallan": "dfc69ec35709b0e613e803611acefcbbd5114631",
+      "kallan_ocommittad": false,
       "kalla_sha256": "8458aa149c4f057535e52461c5710947d8bb34b8218be423891d98dc2ae3a4a1",
       "sha256": "26e8b77780124aeeec17f6a016d5e5f8998d23a4fb3b25b0efb8c7db2a46341b",
       "byggverktyg": {
