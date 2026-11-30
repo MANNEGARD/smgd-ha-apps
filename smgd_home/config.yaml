@@ -1,0 +1,78 @@
+name: SMGD Home
+version: "0.3.5"
+slug: smgd_home
+description: Statusrapport till SMGD Supervisor för maskinen som kör Home Assistant, och (avstängd tills du slår på den) åtkomst för Claude Code.
+url: https://github.com/MANNEGARD/smgd-ha-apps/blob/main/smgd_home/DOCS.md
+arch:
+  - amd64
+  - aarch64
+# Ingen egen init: appen startar sin egen startpunkt (app/start.py) direkt, utan Home Assistants s6-bas (samma val som SMGD Bridge).
+init: false
+startup: application
+boot: auto
+# BEHÖRIGHETERNA GÄLLER HELA APPEN, även när åtkomstdelen är avstängd (access.enabled: false, standard). Home Assistant kan inte ge en
+# del av en app andra rättigheter än en annan. Varje rad motiveras i README.md ("Behörigheter") och DOCS.md ("Säkerhet och behörigheter").
+#  - hassio_api + hassio_role manager: Home Assistants Supervisor. Rapportdelen läser bara skrivskyddade ".../info"-vägar; åtkomstdelen
+#    hanterar appar, säkerhetskopior, uppdateringar, loggar, värd, nät och hårdvara (kräver manager; ANTAGANDE att manager räcker, annars admin).
+hassio_api: true
+hassio_role: manager
+#  - homeassistant_api: Home Assistant Core genom Supervisorns proxy. Åtkomstdelen läser och ändrar tillstånd, tjänster, register m.m.;
+#    rapportdelen använder den bara om report.show_integrations är true.
+homeassistant_api: true
+#  - map: konfigurationsmappen (läsa och skriva, /config) för åtkomstdelens filverktyg, och ssl (bara läsa) om TLS slås på.
+map:
+  - type: homeassistant_config
+    read_only: false
+    path: /config
+  - type: ssl
+    read_only: true
+#  - ports: åtkomstdelens MCP-server (8788/tcp). Åtkomstdelen startar inte utan TLS om du inte uttryckligen sätter access.allow_plaintext. Porten lyssnar bara när access.enabled är true. Bara för hemnätet: öppna den aldrig mot internet.
+ports:
+  8788/tcp: 8788
+ports_description:
+  8788/tcp: SMGD Home åtkomst (MCP för Claude Code). Lyssnar bara när access.enabled är på. Bara för hemnätet; öppna aldrig mot internet
+#  - Inte begärt med avsikt: host_network, full_access, privileged, uart, usb, devices, docker_api, host_dbus, auth_api, backup/share/media-mappar.
+host_network: false
+privileged: []
+# Inställningar grupperade per del: report = rapportdelen, access = åtkomstdelen (AV som standard). En ny del får en egen grupp (README.md, "Lägg till en tjänst").
+options:
+  report:
+    enabled: true
+    report_path: /api/supervisor/rapport
+    interval_seconds: 60
+    show_integrations: false
+  access:
+    enabled: false
+    allowed_addresses: []
+    tls: false
+    allow_plaintext: false
+    zigbee2mqtt_topics:
+      - zigbee2mqtt
+    backup_required: true
+    backup_window_min: 60
+schema:
+  report:
+    enabled: bool
+    portal_url: url?
+    report_path: str?
+    machine_name: str?
+    machine_key: password?
+    interval_seconds: int(30,600)
+    show_integrations: bool
+  access:
+    enabled: bool
+    key: password?
+    allowed_addresses:
+      - str
+    tls: bool
+    allow_plaintext: bool
+    zigbee2mqtt_topics:
+      - str
+    tls_certificate: str?
+    tls_key: str?
+    backup_required: bool
+    backup_window_min: int(1,10080)
+    lockout_attempts: int(1,100)?
+    lockout_min: int(1,1440)?
+    rate_per_min: int(10,100000)?
+    notice_valid_min: int(1,10080)?

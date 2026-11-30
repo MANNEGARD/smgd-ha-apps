@@ -1,0 +1,7 @@
+{
+  "kalla": "smgd-infrastructure",
+  "filer": {
+    "smgd_rapport_karna.py": {"fran": "nuc/rapport/smgd-rapport.py", "commit": "ad6f11c743dcd5d106ee1b3e5b4e5d66fbf91ddb", "sha256": "64c394155d5a07a295a525e2580a882eff28a7b225c874479f44d694fa9aa550"},
+    "ha_insamling.py": {"fran": "nuc/home/smgd-home/kalla/ha_insamling.py", "commit": null, "sha256": "ace9deadbef7ce2806c1650a120822ec89973919e8cdd0d9e20c34684fd238fd"}
+  }
+}
