@@ -40172,6 +40172,10 @@ var Klassare = class {
     const vaningar = new Set(omr.map((a) => a.floor_id).filter(Boolean));
     for (const t of tokens) {
       const tl = t.toLowerCase();
+      if (tl === "all" && !mjuk) {
+        b.neka(`V\xE4grade: ${vad}: "all" betyder alla entiteter, enheter eller omr\xE5den i ett m\xE5l; vi vet inte vilken tj\xE4nst blueprinten anropar med det (kan vara update.install p\xE5 appen sj\xE4lv eller radions firmware), s\xE5 det v\xE4gras (sj\xE4lvskydd). ("none" \xE4r ofarligt.)`);
+        continue;
+      }
       let traff = false;
       if (reg.some((e2) => e2.entity_id === tl)) {
         lagg.entity_id.add(tl);
@@ -40260,7 +40264,12 @@ var Klassare = class {
       if (d > 40) return;
       if (typeof x === "string") strangar.push(x);
       else if (Array.isArray(x)) x.forEach((y) => samla(y, d + 1));
-      else if (x && typeof x === "object") Object.values(x).forEach((y) => samla(y, d + 1));
+      else if (x && typeof x === "object") {
+        for (const [k, y] of Object.entries(x)) {
+          strangar.push(k);
+          samla(y, d + 1);
+        }
+      }
     };
     samla(varde, 0);
     await this.idNat(b, strangar, vad, ctx, { mjuk });
@@ -41625,7 +41634,7 @@ var EgenApp = class {
 };
 
 // src/server.mjs
-var VERSION = "0.3.5";
+var VERSION = "0.3.6";
 var MAX_ANSLUTNINGAR = 64;
 var MAX_OVRIGA = 256;
 var HEADERS_TIDSGRANS_MS = 5e3;

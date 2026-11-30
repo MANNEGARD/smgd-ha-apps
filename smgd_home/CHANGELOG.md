@@ -1,5 +1,8 @@
 # Ändringar
 
+## 0.3.6
+Sjunde kontrollen: `all` som blueprint-indata (`e: all`, `ALL`, ` all `, i lista, kommaseparerat) slogs inte upp och släpptes igenom med bara `bekrafta_oklassat`, trots att en blueprint kan använda det som mål för `update.install`. Nu vägras `all` överallt där indata genomsöks (utom i `variables`/`fields` i vanliga skript); `none` är ofarligt. Ett objekt `{entity_id: all}` vägrades redan av måluppslaget (nu provat). Id:n som nycklar i ett objekt i indata slås också upp. Dokumentationen förtydligad om blueprints mot id-lösa entiteter och Zigbee-enheter.
+
 ## 0.3.5
 Sjätte kontrollen: id-strängar i blueprint-indata (en enhets-, område-, etikett- eller våningsid, eller en radioentitet utan "zha." i namnet) slogs aldrig upp. Rättat:
 - Varje sträng i blueprint-indata (och i andra värden som genomsöks som sista nät), även i listor, nästlade objekt och kommaseparerade, som är ett id i registren slås upp i strängaste läge: appen själv vägras, radions firmware/lagring kräver radioflaggan, en enhet/ett område/en etikett/en våning räknas efter alla sina entiteter. Okänt entitets-id i en domän som kan röra appen vägras. Går registren inte att läsa vägras innehåll med `use_blueprint`. Gäller även i filer (indatablocket).
