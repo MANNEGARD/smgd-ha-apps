@@ -1,5 +1,15 @@
 # Ändringar
 
+## 0.4.0
+Metodbyte: textgranskningen av filer föll i fyra kontroller i rad på skillnaden mellan hur texten lästes och hur YAML-laddaren tolkar den (senast kompakt JSON i en YAML-fil, och fil mildare än API). Nu **tolkas filen med en riktig YAML-tolk** (paketet `yaml`, låst version, buntat med esbuild; inställt på YAML 1.1 som PyYAML) och det tolkade trädet klassas med exakt samma funktioner som API-vägen (`sekvens()`, måluppslaget, mallregeln, självskyddet, flaggorna):
+- Samma anrop ger samma klass i alla former (API, sparat, fil i blockstil, flödesstil, kompakt JSON, hela dokumentet som en rad, ankare+alias, `<<`, `!include`, paket): ett paritetsprov med 216 anrop i 13 former.
+- Det som inte går att tolka vägras (syntaxfel, tabbar, dubblettnycklar, komplexa nycklar, okända taggar, alias-bomber, för stort/djupt). `!secret`/`!env_var`/`!input` behandlas som en mall i fältet; `!include*` läses och klassas (högst 4 nivåer, 50 filer, 2 MB, inom config-roten).
+- Åtgärder hittas i automationer, skript, scener, blueprints, template-entiteter, intent_script, universal media_player, instrumentpaneler och paket; okända strukturer genomsöks generiskt.
+- **Körbar kod kräver alla tre flaggorna** (via API, fil och sparat innehåll) och felsvaret säger rakt ut att den inte kan granskas och kan gå förbi självskyddet. Regeln sitter på ett ställe (`KODREGEL`).
+- Mallregeln delas nu av fil och API (`OFARLIGA_MALLNYCKLAR`): en mall i `message`/`title` intill `homeassistant.turn_on` går även via API:t.
+- Radreglerna i filgranskningen är borttagna (falsk vägran för mall i `message` i flödesstil); kvar finns ett litet textnät över det tolkade trädets strängar.
+- Differentialprov mot PyYAML (`prov/yaml-diff.mjs`): samma träd eller en vägran för 489 dokument.
+
 ## 0.3.8
 Nionde kontrollen: 0.3.7 släppte igenom (som vanlig ändring) en mall som HELA värdet för `data`/`data_template`/`service_data` i en fil (`update.install` med `data: "{{ … }}"`), vilket 0.3.6 vägrade. Rättat fail closed: i ett steg som kan röra appen (eller köra script/automation) vägras varje mall utom under en uttryckligen ofarlig nyckel (`message`, `title`, `alias`, `brightness` …); en mall som hela värdet för data/target, som steget självt eller som värde för `sequence`/`then`/`else`/`default`/`choose`/`repeat`/`parallel` vägras (även på API-vägarna, där en sträng som steg tidigare bara blev oklassad). Mål slås nu upp mot registren i ALLA filsteg med en tjänst (en select-entitet hos Zigbee2MQTT kräver radioflaggan i fil som via API:t); ett prov jämför fil- och API-vägen för en tabell av anrop.
 

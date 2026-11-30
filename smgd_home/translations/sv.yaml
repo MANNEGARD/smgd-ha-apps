@@ -26,7 +26,7 @@ configuration:
         description: "Av som standard. På: rapporten tar också med integrationer i Home Assistant som inte fungerar (läses ur Home Assistant Core genom Home Assistants Supervisor; bara tillstånd och domän, aldrig felorsaken)."
   access:
     name: Åtkomst för Claude Code
-    description: "Åtkomstdelen: en MCP-server som låter Claude Code läsa och, efter ditt ja i Claude Code, ändra i Home Assistant. AV som standard. Appens behörigheter gäller ändå hela appen (se DOCS). Flaggorna gör avsikten synlig men ersätter inte att du läser det du godkänner; filgranskningen är en grov textgranskning. Porten är bara för hemnätet."
+    description: "Åtkomstdelen: en MCP-server som låter Claude Code läsa och, efter ditt ja i Claude Code, ändra i Home Assistant. AV som standard. Appens behörigheter gäller ändå hela appen (se DOCS). Flaggorna gör avsikten synlig men ersätter inte att du läser det du godkänner; filer tolkas med en YAML-tolk och trädet klassas som ett API-anrop; körbar kod (shell_command, python_script, custom_components …) kräver alla tre flaggorna och kan inte granskas. Porten är bara för hemnätet."
     fields:
       enabled:
         name: På

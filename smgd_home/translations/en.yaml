@@ -26,7 +26,7 @@ configuration:
         description: "Off by default. On: the report also includes Home Assistant integrations that are not working (read from Home Assistant Core through Home Assistants Supervisor; state and domain only, never the error reason)."
   access:
     name: Access for Claude Code
-    description: "The access part: an MCP server that lets Claude Code read and, after your yes in Claude Code, change things in Home Assistant. OFF by default. The app's permissions apply to the whole app regardless (see DOCS). The flags make intent visible but do not replace reading what you approve; file review is a coarse text review that can be fooled by rewrites, does not review lines that already exist, and does not see what Home Assistant runs by itself. The port is for the home network only."
+    description: "The access part: an MCP server that lets Claude Code read and, after your yes in Claude Code, change things in Home Assistant. OFF by default. The app's permissions apply to the whole app regardless (see DOCS). The flags make intent visible but do not replace reading what you approve; files are parsed with a YAML parser and the parsed tree is classified like an API call; executable code (shell_command, python_script, custom_components …) needs all three flags and cannot be reviewed; what Home Assistant runs by itself is not seen. The port is for the home network only."
     fields:
       enabled:
         name: Enabled
