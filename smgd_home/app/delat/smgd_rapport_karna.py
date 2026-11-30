@@ -27,7 +27,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 RAPPORTOR = f"smgd-rapport {VERSION}"
 
 # Gränser ur portalens GRANSER (rapport-schema.ts). Överskrids listgränserna avvisar portalen HELA rapporten, så vi kapar själva.
@@ -863,7 +863,7 @@ def cmd_live(c: dict) -> int:
         try:
             st, j = kl.anrop("GET", "/live/vantan", timeout=40)
         except SystemExit as e:  # nyckelfilen saknas eller är fel: vänta och försök om
-            logga("fel", str(e)[:200])
+            logga("fel", re.sub(r"^FEL: ", "", str(e))[:300])   # loggan lägger själv till FEL:
             kl.nyckel = None
             st, j = -1, None
         if st == 200 and j is not None:
@@ -961,8 +961,36 @@ def samla(c: dict, spara: bool) -> "tuple[dict, dict]":
 
 
 # ---------- nyckel ----------
+CRED_BAS = "/run/credentials"   # systemds katalog för credentials: /run/credentials/<ENHET> (per enhet; $CREDENTIALS_DIRECTORY pekar dit, systemd.exec "Credentials")
+
+
+def cred_bas() -> str:
+    """Rotkatalogen för credential-kataloger. Bara ett prov får peka om den (SMGD_RAPPORT_PROV_CRED_BAS), och bara till en riktig katalog direkt under /tmp: annars gäller /run/credentials."""
+    p = os.environ.get("SMGD_RAPPORT_PROV_CRED_BAS", "")
+    if p and os.path.isabs(p) and os.path.realpath(p) == p and os.path.dirname(p) == "/tmp":
+        return p
+    return CRED_BAS
+
+
+def i_credential_katalog(sokv: str) -> bool:
+    """Ligger filen direkt i systemds credential-katalog för den här enheten? $CREDENTIALS_DIRECTORY ska vara en riktig katalog (ingen symlänk, inga ..) som ligger
+    direkt under /run/credentials, vara rotägd och inte skrivbar för andra, och filen ska ligga direkt i den. Vid minsta tvekan: nej (då gäller det strikta kravet)."""
+    cred = os.environ.get("CREDENTIALS_DIRECTORY", "")
+    if not cred or not os.path.isabs(cred) or ".." in cred.split("/") or cred != os.path.normpath(cred):
+        return False
+    if os.path.realpath(cred) != cred or os.path.dirname(cred) != cred_bas() or os.path.dirname(sokv) != cred:
+        return False
+    try:
+        dst = os.lstat(cred)
+    except OSError:
+        return False
+    return stat.S_ISDIR(dst.st_mode) and dst.st_uid == 0 and not dst.st_mode & 0o022
+
+
 def las_nyckel(c: dict) -> str:
-    """Nyckeln ur filen. Vägrar om filen är läsbar för andra, inte ägs av root eller har fel form (utan att visa innehållet)."""
+    """Nyckeln ur filen. Vägrar om filen är läsbar för andra, inte ägs av root eller har fel form (utan att visa innehållet).
+    Vanlig sökväg: root och inga rättigheter för grupp eller andra (600). Ligger filen i systemds credential-katalog (live-tjänsten, DynamicUser) lägger systemd den som root:root 0440
+    med en ACL för tjänstens användare: då godtas root som ägare, ingen rättighet för andra (o=0) och ingen skrivrätt för någon annan än ägaren; gruppbiten är ACL-masken."""
     sokv = c["NYCKELFIL"]
     try:
         fd = os.open(sokv, os.O_RDONLY | os.O_NOFOLLOW)
@@ -972,7 +1000,10 @@ def las_nyckel(c: dict) -> str:
         raise SystemExit(f"FEL: nyckelfilen {sokv} kan inte öppnas: {e.strerror}")
     with os.fdopen(fd) as f:
         st = os.fstat(f.fileno())
-        if st.st_mode & 0o077 or (st.st_uid != 0 and os.geteuid() == 0):
+        if i_credential_katalog(sokv):
+            if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o007 or st.st_mode & 0o022:
+                raise SystemExit(f"FEL: nyckelfilen {sokv} (systemd-credential) har fel ägare eller rättigheter (ägare uid {st.st_uid}, läge {st.st_mode & 0o7777:o}): den ska ägas av root och inte vara åtkomlig för andra. Använd inte nyckeln innan det är rättat (källfilen /etc/smgd/rapport-nyckel ska vara root 600).")
+        elif st.st_mode & 0o077 or (st.st_uid != 0 and os.geteuid() == 0):
             raise SystemExit(f"FEL: nyckelfilen {sokv} måste ägas av root och ha rättigheterna 600 (chmod 600 {sokv}). Använd inte nyckeln innan det är rättat.")
         nyckel = f.read().strip()
     if not NYCKEL_FORM.match(nyckel):
