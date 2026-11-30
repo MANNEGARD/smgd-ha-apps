@@ -1,0 +1,19 @@
+{
+  "kalla": "smgd-infrastructure",
+  "filer": {
+    "atkomst.mjs": {
+      "fran": "nuc/home/atkomst (src/*.mjs, package.json, package-lock.json, bygg.sh) via bygg.sh",
+      "commit": "ee4b5db8b8abb2091305db2c01514d5b1af69469",
+      "senaste_commit_som_ror_kallan": "ee4b5db8b8abb2091305db2c01514d5b1af69469",
+      "kallan_ocommittad": false,
+      "kalla_sha256": "c97f9e364e8fb61d82505edd3070824130a82ce4cfe9c60e2bc864c184459cf5",
+      "sha256": "81ecbe75d2d2a5738b7b1db4c646dd64e7dede339382004ace861d17d0af7a36",
+      "byggverktyg": {
+        "esbuild": "0.25.12",
+        "@modelcontextprotocol/sdk": "1.32.2",
+        "zod": "4.6.7",
+        "yaml": "2.8.1"
+      }
+    }
+  }
+}

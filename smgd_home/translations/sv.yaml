@@ -1,0 +1,72 @@
+configuration:
+  report:
+    name: Statusrapport
+    description: Rapportdelen. Skickar maskinens status (processor, minne, disk, versioner, uppdateringar, senaste säkerhetskopia, appar som inte startat) till SMGD Supervisor.
+    fields:
+      enabled:
+        name: På
+        description: Slår på rapportdelen. Utan nyckel skickas ingenting.
+      portal_url:
+        name: Adress till övervakningssidan
+        description: Bara adressen, https://… (http godtas inte). Vägen anges i nästa fält.
+      report_path:
+        name: Väg på adressen
+        description: Standard /api/supervisor/rapport. Ändra bara om SMGD Supervisor säger något annat.
+      machine_name:
+        name: Maskinens namn
+        description: Samma namn som maskinen har på SMGD Supervisor (små bokstäver, siffror, bindestreck).
+      machine_key:
+        name: Maskinens nyckel
+        description: Nyckeln som SMGD Supervisor visade en gång när maskinen lades till. Visas aldrig i loggen. Den ingår i Home Assistants säkerhetskopior.
+      interval_seconds:
+        name: Sekunder mellan rapporter
+        description: 30–600. Standard 60.
+      show_integrations:
+        name: Visa integrationer i fel
+        description: "Av som standard. På: rapporten tar också med integrationer i Home Assistant som inte fungerar (läses ur Home Assistant Core genom Home Assistants Supervisor; bara tillstånd och domän, aldrig felorsaken)."
+  access:
+    name: Åtkomst för Claude Code
+    description: "Åtkomstdelen: en MCP-server som låter Claude Code läsa och, efter ditt ja i Claude Code, ändra i Home Assistant. AV som standard. Appens behörigheter gäller ändå hela appen (se DOCS). Flaggorna gör avsikten synlig men ersätter inte att du läser det du godkänner; filer tolkas med en YAML-tolk och trädet klassas som ett API-anrop; körbar kod (shell_command, python_script, custom_components …) kräver alla tre flaggorna och kan inte granskas. Porten är bara för hemnätet."
+    fields:
+      enabled:
+        name: På
+        description: "Slår på åtkomstdelen (port 8788). Standard av. Kräver nyckel; utan tillåtna adresser nekas alla anrop."
+      key:
+        name: Åtkomstnyckel
+        description: "Minst 32 tecken, slumpad (t.ex. openssl rand -hex 32). Visas aldrig i loggen. Den ingår i Home Assistants säkerhetskopior och, hos den som använder den, i Claudes användarkonfiguration."
+      allowed_addresses:
+        name: Tillåtna adresser
+        description: "IP-adresser eller nät (192.0.2.10, 192.0.2.0/28) som får ansluta, t.ex. maskinen där Claude Code körs. Tom lista = alla anrop nekas. Adresserna är ett skydd mot slumpmässiga anrop, inte mot någon som kan förfalska en adress på nätet."
+      tls:
+        name: TLS
+        description: "Krypterar anslutningen med certifikatet i /ssl (fullchain.pem och privkey.pem). Utan TLS går nyckeln och allt innehåll, även hemligheter ur secrets.yaml, okrypterat över hemnätet."
+      allow_plaintext:
+        name: Tillåt okrypterat
+        description: "Standard av. Utan TLS startar åtkomstdelen inte om du inte sätter detta till på. Då går nyckeln och allt innehåll (även hemligheter ur secrets.yaml) okrypterat över hemnätet. Sätt det bara om du förstår risken och kör i ett betrott hemnät; slå helst på TLS i stället."
+      zigbee2mqtt_topics:
+        name: Zigbee2MQTT:s bastopic
+        description: "Bastopic som räknas som radions lagring (mqtt.publish dit kräver bekrafta_radio). Standard zigbee2mqtt. Har du ändrat Zigbee2MQTT:s base_topic måste du ange det här; ett eget bastopic känns annars INTE igen."
+      tls_certificate:
+        name: Certifikatfil
+        description: "Filnamn i /ssl. Standard fullchain.pem."
+      tls_key:
+        name: Nyckelfil för certifikatet
+        description: "Filnamn i /ssl. Standard privkey.pem."
+      backup_required:
+        name: Kräv säkerhetskopia före riskabla ändringar
+        description: "På (standard): en säkerhetskopia tas före uppdateringar, återställning och ändring av centrala filer, och ändringen görs inte om kopian misslyckas."
+      backup_window_min:
+        name: Minuter mellan automatiska säkerhetskopior
+        description: "Högst en automatisk säkerhetskopia per så här många minuter (1–10080). Standard 60."
+      lockout_attempts:
+        name: Fel innan spärr
+        description: "Antal felaktiga eller saknade nycklar från en adress innan den spärras (1–100). Standard 5."
+      lockout_min:
+        name: Spärrtid i minuter
+        description: "Hur länge en adress är spärrad (1–1440). Standard 15."
+      rate_per_min:
+        name: Anrop per minut och adress
+        description: "Hastighetsgräns (10–100000). Standard 300."
+      notice_valid_min:
+        name: Minuter en anmälan visas
+        description: "Hur länge en ändring syns som anmälan på SMGD Supervisor (1–10080). Standard 180."

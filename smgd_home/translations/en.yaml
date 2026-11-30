@@ -1,0 +1,72 @@
+configuration:
+  report:
+    name: Status report
+    description: The report part. Sends the machine's status (CPU, memory, disk, versions, updates, latest backup, apps that have not started) to a monitoring page.
+    fields:
+      enabled:
+        name: Enabled
+        description: Turns the report part on. Nothing is sent without a key.
+      portal_url:
+        name: Address of the monitoring page
+        description: The address only, https://… (http is not accepted). The path is the next field.
+      report_path:
+        name: Path on the address
+        description: Default /api/supervisor/rapport. Change only if the monitoring page says otherwise.
+      machine_name:
+        name: Machine name
+        description: The same name the machine has on the monitoring page (lower-case letters, digits, hyphens).
+      machine_key:
+        name: Machine key
+        description: The key the monitoring page showed once when the machine was added. Never shown in the log. It is part of Home Assistant backups.
+      interval_seconds:
+        name: Seconds between reports
+        description: 30–600. Default 60.
+      show_integrations:
+        name: Show integrations in error
+        description: "Off by default. On: the report also includes Home Assistant integrations that are not working (read from Home Assistant Core through Home Assistants Supervisor; state and domain only, never the error reason)."
+  access:
+    name: Access for Claude Code
+    description: "The access part: an MCP server that lets Claude Code read and, after your yes in Claude Code, change things in Home Assistant. OFF by default. The app's permissions apply to the whole app regardless (see DOCS). The flags make intent visible but do not replace reading what you approve; files are parsed with a YAML parser and the parsed tree is classified like an API call; executable code (shell_command, python_script, custom_components …) needs all three flags and cannot be reviewed; what Home Assistant runs by itself is not seen. The port is for the home network only."
+    fields:
+      enabled:
+        name: Enabled
+        description: "Turns the access part on (port 8788). Default off. Needs a key; with no allowed addresses every request is refused."
+      key:
+        name: Access key
+        description: "At least 32 characters, random (e.g. openssl rand -hex 32). Never shown in the log. It is part of Home Assistant backups and, where it is used, of Claude's user configuration."
+      allowed_addresses:
+        name: Allowed addresses
+        description: "IP addresses or networks (192.0.2.10, 192.0.2.0/28) that may connect, e.g. the machine running Claude Code. Empty list = every request is refused. The addresses protect against stray requests, not against someone who can forge an address on the network."
+      tls:
+        name: TLS
+        description: "Encrypts the connection with the certificate in /ssl (fullchain.pem and privkey.pem). Without TLS the key and all content, including secrets from secrets.yaml, cross the home network unencrypted."
+      allow_plaintext:
+        name: Allow plaintext
+        description: "Off by default. Without TLS the access part does not start unless you turn this on. Then the key and all content (including secrets from secrets.yaml) cross the home network unencrypted. Turn it on only if you understand the risk and run on a trusted home network; prefer turning TLS on instead."
+      zigbee2mqtt_topics:
+        name: Zigbee2MQTT base topics
+        description: "Base topics treated as radio storage (mqtt.publish there needs bekrafta_radio). Default zigbee2mqtt. If you changed Zigbee2MQTT's base_topic you must list it here; a custom base topic is otherwise NOT recognised."
+      tls_certificate:
+        name: Certificate file
+        description: "File name in /ssl. Default fullchain.pem."
+      tls_key:
+        name: Certificate key file
+        description: "File name in /ssl. Default privkey.pem."
+      backup_required:
+        name: Require a backup before risky changes
+        description: "On (default): a backup is taken before updates, restores and changes to core files, and the change is not made if the backup fails."
+      backup_window_min:
+        name: Minutes between automatic backups
+        description: "At most one automatic backup per this many minutes (1–10080). Default 60."
+      lockout_attempts:
+        name: Failures before lockout
+        description: "Number of wrong or missing keys from one address before it is locked out (1–100). Default 5."
+      lockout_min:
+        name: Lockout minutes
+        description: "How long an address stays locked out (1–1440). Default 15."
+      rate_per_min:
+        name: Requests per minute per address
+        description: "Rate limit (10–100000). Default 300."
+      notice_valid_min:
+        name: Minutes a notice is shown
+        description: "How long a change is shown as a notice on SMGD Supervisor (1–10080). Default 180."
