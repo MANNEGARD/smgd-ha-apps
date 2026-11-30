@@ -1,5 +1,8 @@
 # Ändringar
 
+## 0.3.8
+Nionde kontrollen: 0.3.7 släppte igenom (som vanlig ändring) en mall som HELA värdet för `data`/`data_template`/`service_data` i en fil (`update.install` med `data: "{{ … }}"`), vilket 0.3.6 vägrade. Rättat fail closed: i ett steg som kan röra appen (eller köra script/automation) vägras varje mall utom under en uttryckligen ofarlig nyckel (`message`, `title`, `alias`, `brightness` …); en mall som hela värdet för data/target, som steget självt eller som värde för `sequence`/`then`/`else`/`default`/`choose`/`repeat`/`parallel` vägras (även på API-vägarna, där en sträng som steg tidigare bara blev oklassad). Mål slås nu upp mot registren i ALLA filsteg med en tjänst (en select-entitet hos Zigbee2MQTT kräver radioflaggan i fil som via API:t); ett prov jämför fil- och API-vägen för en tabell av anrop.
+
 ## 0.3.7
 Åttonde kontrollen: en blueprint-användning i flödesstil på en rad i en fil (`use_blueprint: {path: x.yaml, input: {d: <egen enhet>}}`) gick förbi id-uppslaget eftersom indata delades upp per rad. Filgranskningen läser nu blueprint-regioner och steg oberoende av YAML-form: varje ordliknande token i en `use_blueprint`-region (även flödesstil över flera rader, citat, ankare/alias, `<<:`, flerradiga skalärer, kommentarer, flera dokument) slås upp som id, och i ett steg som kan röra appen slås målens tokens upp (egen app, radio, `all`, okänt id i känslig domän). Tjänstenamn, app/slug och mallar i ett steg avgörs av nyckeln före (inte radens form). Dokumenterat vad som kan ge falsk vägran.
 

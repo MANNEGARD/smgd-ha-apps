@@ -1,5 +1,5 @@
 name: SMGD Home
-version: "0.3.7"
+version: "0.3.8"
 slug: smgd_home
 description: Statusrapport till SMGD Supervisor för maskinen som kör Home Assistant, och (avstängd tills du slår på den) åtkomst för Claude Code.
 url: https://github.com/MANNEGARD/smgd-ha-apps/blob/main/smgd_home/DOCS.md

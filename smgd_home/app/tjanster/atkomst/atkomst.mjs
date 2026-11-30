@@ -39991,6 +39991,54 @@ var blueprintRegioner = (rader) => {
   }
   return ut;
 };
+var OFARLIGA_MALLNYCKLAR = /* @__PURE__ */ new Set([
+  "message",
+  "title",
+  "name",
+  "description",
+  "alias",
+  "id",
+  "mode",
+  "enabled",
+  "continue_on_error",
+  "response_variable",
+  "metadata",
+  "value_template",
+  "wait_template",
+  "delay",
+  "timeout",
+  "for",
+  "brightness",
+  "brightness_pct",
+  "brightness_step",
+  "brightness_step_pct",
+  "transition",
+  "color_temp",
+  "color_temp_kelvin",
+  "kelvin",
+  "color_name",
+  "rgb_color",
+  "hs_color",
+  "xy_color",
+  "effect",
+  "flash",
+  "volume_level",
+  "is_volume_muted",
+  "temperature",
+  "target_temp_high",
+  "target_temp_low",
+  "hvac_mode",
+  "value",
+  "option",
+  "duration",
+  "position",
+  "tilt_position",
+  "percentage",
+  "preset_mode",
+  "speed",
+  "notification_id"
+]);
+var STEGNYCKLAR = /* @__PURE__ */ new Set(["actions", "action", "sequence", "then", "else", "default", "choose", "repeat", "parallel", "service", "service_template", "action_template", "if"]);
 var tokenisera = (text) => {
   const MAL = /* @__PURE__ */ new Set(["entity_id", "device_id", "area_id", "label_id", "floor_id", "target", "entities", "entity"]);
   const APP = /* @__PURE__ */ new Set(["addon", "app", "slug"]);
@@ -39998,6 +40046,7 @@ var tokenisera = (text) => {
   const ren = String(text).replace(/\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\}|\{#[\s\S]*?#\}/g, " __mall__ ").replace(/(^|[\s:,[{])[&!][A-Za-z0-9_\-]+/g, "$1 ").replace(/<<\s*:/g, " ");
   const ut = [];
   let lage = null;
+  let senasteNyckel = null;
   const re = /["']?([A-Za-z0-9_][A-Za-z0-9_.\-]*)["']?(\s*:(?=\s|$))?/g;
   let m;
   while ((m = re.exec(ren)) !== null) {
@@ -40005,13 +40054,14 @@ var tokenisera = (text) => {
     const t = orig.toLowerCase();
     const nyckel = !!m[2];
     if (nyckel) {
+      senasteNyckel = t;
       const tidigare = lage;
       lage = MAL.has(t) ? "mal" : APP.has(t) ? "app" : SVC.has(t) ? "svc" : "annat";
       if (tidigare === "mal" && !MAL.has(t) && !APP.has(t) && !SVC.has(t) && /^[a-z0-9_]+\.[a-z0-9_]+$/.test(t)) {
-        ut.push({ t: orig, l: t, nyckel: true, lage: "mal" });
+        ut.push({ t: orig, l: t, nyckel: true, lage: "mal", k: senasteNyckel });
         lage = "mal";
-      } else ut.push({ t: orig, l: t, nyckel: true, lage });
-    } else ut.push({ t: orig, l: t, nyckel: false, lage });
+      } else ut.push({ t: orig, l: t, nyckel: true, lage, k: senasteNyckel });
+    } else ut.push({ t: orig, l: t, nyckel: false, lage, k: senasteNyckel });
   }
   return ut;
 };
@@ -40241,7 +40291,7 @@ var Klassare = class {
   /** Strängar som kan vara id:n (entitet, enhet, område, etikett, våning) slås upp mot de cachade registren i strängaste läge (sjalv): träffar de appen själv → vägras, en radiodel → radioflaggan; en enhet,
    *  ett område, en etikett eller en våning räknas efter ALLA sina entiteter. Vi vet inte vad en blueprint gör med id:t, så det värsta en entitetstjänst kan göra antas. Något som ser ut som ett
    *  entitets-id men inte finns: i en domän som kan röra appen → vägras (som övriga mål som inte går att avgöra), annars oklassat. Registren går inte att hämta (och `mjuk` är inte satt) → vägras. */
-  async idNat(b, strangar, vad, ctx, { mjuk = false } = {}) {
+  async idNat(b, strangar, vad, ctx, { mjuk = false, domaner = null, allOkl = false } = {}) {
     const tokens = /* @__PURE__ */ new Set();
     for (const x of strangar) for (const t of String(x).split(",")) {
       const y = t.trim();
@@ -40264,6 +40314,10 @@ var Klassare = class {
     const vaningar = new Set(omr.map((a) => a.floor_id).filter(Boolean));
     for (const t of tokens) {
       const tl = t.toLowerCase();
+      if (tl === "all" && !mjuk && allOkl) {
+        b.okl(`${vad}: "all" i ett m\xE5l i en tj\xE4nst som inte kan r\xF6ra appen: g\xE5r inte att sl\xE5 upp till en k\xE4nd m\xE4ngd`);
+        continue;
+      }
       if (tl === "all" && !mjuk) {
         b.neka(`V\xE4grade: ${vad}: "all" betyder alla entiteter, enheter eller omr\xE5den i ett m\xE5l; vi vet inte vilken tj\xE4nst blueprinten anropar med det (kan vara update.install p\xE5 appen sj\xE4lv eller radions firmware), s\xE5 det v\xE4gras (sj\xE4lvskydd). ("none" \xE4r ofarligt.)`);
         continue;
@@ -40298,7 +40352,7 @@ var Klassare = class {
     }
     const mal = Object.fromEntries(Object.entries(lagg).filter(([, v]) => v.size).map(([k, v]) => [k, [...v]]));
     if (!Object.keys(mal).length) return;
-    const e = await this.mal(b, [mal], `${vad} (id i indata)`, null, false, true);
+    const e = await this.mal(b, [mal], `${vad} (id i indata)`, domaner, false, true);
     await this.korEntiteter(b, e, `${vad} (id i indata)`, ctx);
   }
   // ---------- djup genomsökning av värden vi inte uttryckligen känner (blueprint-indata, okända nycklar, variables …) ----------
@@ -40631,12 +40685,15 @@ var Klassare = class {
       const svc = toks.filter((x) => x.lage === "svc" && !x.nyckel && /^[a-z0-9_]+\.[a-z0-9_]+$/.test(x.l)).map((x) => ({ ...x, t: x.l }));
       const appTok = toks.filter((x) => x.lage === "app" && !x.nyckel).map((x) => x.l);
       const malTok = toks.filter((x) => x.lage === "mal" && x.l !== "__mall__" && !/^(entity_id|device_id|area_id|label_id|floor_id|target|entities|entity)$/.test(x.l)).map((x) => x.t);
+      const kanRora = svc.some((x) => SJALVBERORANDE.has(x.t.split(".")[0]) || x.t.startsWith("hassio.") || /^(script|automation)\./.test(x.t)) || /\b(update|switch|button|homeassistant|scene|hassio)\.[a-z0-9_]+/.test(text.toLowerCase().replace(/\{\{[\s\S]*?\}\}/g, ""));
       const sjalvSteg = svc.some((x) => SJALVBERORANDE.has(x.t.split(".")[0]) || x.t.startsWith("hassio.")) || /\b(update|switch|button|homeassistant|scene|hassio)\.[a-z0-9_]+/.test(text.toLowerCase().replace(/\{\{[\s\S]*?\}\}/g, ""));
       for (const x of toks) {
         if (x.l !== "__mall__") continue;
-        if (x.lage === "svc") b.neka(`V\xE4grade: ${rubrik} (mall i ett tj\xE4nstenamn; dom\xE4nen kan vara appen sj\xE4lv)`);
-        else if ((x.lage === "mal" || x.lage === "app" || x.lage === null) && sjalvSteg) b.neka(`V\xE4grade: ${rubrik} (mall i ett m\xE5l eller en app, eller i ett f\xE4lt som inte g\xE5r att avg\xF6ra, i ett steg som kan r\xF6ra appen sj\xE4lv)`);
-        else if (x.lage === "mal" || x.lage === "app") b.okl(`${rubrik} (mall i m\xE5let kan inte sl\xE5s upp)`);
+        if (x.lage === "svc" || STEGNYCKLAR.has(x.k)) b.neka(`V\xE4grade: ${rubrik} (mall som tj\xE4nstenamn eller som steg/stegb\xE4rande v\xE4rde; dom\xE4nen kan vara appen sj\xE4lv)`);
+        else if (kanRora) {
+          if (!OFARLIGA_MALLNYCKLAR.has(x.k)) b.neka(`V\xE4grade: ${rubrik} (mall i ${x.k ? `v\xE4rdet f\xF6r "${x.k}"` : "ett f\xE4lt som inte g\xE5r att avg\xF6ra"} i ett steg som kan r\xF6ra appen sj\xE4lv; en mall till\xE5ts bara under ofarliga nycklar som message och title)`);
+        } else if (["data", "data_template", "service_data", "target"].includes(x.k) || x.lage === "mal" || x.lage === "app") b.okl(`${rubrik} (mall som m\xE5l eller som hela v\xE4rdet f\xF6r ${x.k ?? "ett f\xE4lt"} kan inte sl\xE5s upp)`);
+        if (toks.some((y) => y.nyckel && (y.l === "event" || y.l === "event_data"))) b.okl(`${rubrik} (mall i ett steg som skickar en h\xE4ndelse; kan utl\xF6sa andra automationer)`);
       }
       for (const x of svc) {
         const [d, sv] = x.t.split(".");
@@ -40655,9 +40712,11 @@ var Klassare = class {
         if (d === "mqtt" && sv === "publish" && toks.some((y) => y.l === "__mall__" && y.lage === "annat")) {
         }
       }
-      if (sjalvSteg) {
+      if (svc.length || sjalvSteg) {
         const ids = malTok.filter((t) => t !== "__mall__");
-        if (ids.length) await this.idNat(b, ids, `${rubrik} (m\xE5l)`, ctx0);
+        const ENTDOM = new Set(svc.map((x) => x.t.split(".")[0]));
+        const bred = [...ENTDOM].some((d) => ["homeassistant", "script", "automation", "scene", "hassio"].includes(d));
+        if (ids.length) await this.idNat(b, ids, `${rubrik} (m\xE5l)`, ctx0, { domaner: bred || !ENTDOM.size ? null : [...ENTDOM], allOkl: !kanRora });
       }
     }
   }
@@ -41074,6 +41133,10 @@ var Klassare = class {
       for (const x of nod) await this.sekvens(b, x, niva + 1, ctx);
       return;
     }
+    if (typeof nod === "string" && MALL.test(nod)) {
+      b.neka("V\xE4grade: ett skriptsteg (eller en stegb\xE4rande lista) \xE4r en mall; vilken tj\xE4nst som helst kan k\xF6ras (\xE4ven den som r\xF6r appen sj\xE4lv).");
+      return;
+    }
     if (nod === null || typeof nod !== "object") {
       b.okl("ett skriptsteg \xE4r inte ett objekt");
       return;
@@ -41156,7 +41219,8 @@ var Klassare = class {
       else await this.mal(b, [{ device_id: nod.device_id }], "enhets\xE5tg\xE4rd", []);
     }
     if (nod.choose !== void 0) {
-      if (!Array.isArray(nod.choose)) b.okl("choose \xE4r inte en lista");
+      if (typeof nod.choose === "string" && MALL.test(nod.choose)) b.neka("V\xE4grade: choose \xE4r en mall; stegen kan inte klassas s\xE4kert.");
+      else if (!Array.isArray(nod.choose)) b.okl("choose \xE4r inte en lista");
       else for (const alt of nod.choose) {
         if (alt && typeof alt === "object") await this.sekvens(b, alt.sequence ?? [], niva + 1, ctx);
         else b.okl("ett choose-alternativ \xE4r inte ett objekt");
@@ -41164,7 +41228,8 @@ var Klassare = class {
     }
     for (const n of ["default", "then", "else", "sequence", "parallel"]) if (nod[n] !== void 0) await this.sekvens(b, nod[n], niva + 1, ctx);
     if (nod.repeat !== void 0) {
-      if (nod.repeat === null || typeof nod.repeat !== "object") b.okl("repeat \xE4r inte ett objekt");
+      if (typeof nod.repeat === "string" && MALL.test(nod.repeat)) b.neka("V\xE4grade: repeat \xE4r en mall; stegen kan inte klassas s\xE4kert.");
+      else if (nod.repeat === null || typeof nod.repeat !== "object") b.okl("repeat \xE4r inte ett objekt");
       else {
         for (const n of Object.keys(nod.repeat)) if (!["count", "while", "until", "for_each", "sequence"].includes(n)) b.okl(`repeat har en ok\xE4nd nyckel (${n})`);
         await this.sekvens(b, nod.repeat.sequence ?? [], niva + 1, ctx);
@@ -41814,7 +41879,7 @@ var EgenApp = class {
 };
 
 // src/server.mjs
-var VERSION = "0.3.7";
+var VERSION = "0.3.8";
 var MAX_ANSLUTNINGAR = 64;
 var MAX_OVRIGA = 256;
 var HEADERS_TIDSGRANS_MS = 5e3;
