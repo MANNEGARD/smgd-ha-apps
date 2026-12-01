@@ -24,7 +24,7 @@ Supervisor säger att systemet inte är friskt eller ostött, och appar som ska 
 **Uppdateringslistan** har en post per väntande uppdatering i samma form som övriga maskiner (`ha-core`, `ha-supervisor`, `ha-os`, `ha-tillagg` med slug som id; nuvarande och ny version), så att SMGD Supervisor visar den med val och ignorering. Appen själv ingår inte (Home Assistant låter den inte uppdatera sig själv).
 **Livevärden** (`report.live`): processor, minne, disk-I/O och last varje sekund medan SMGD Supervisor är öppen (inte nät: appens nät är inte maskinens).
 **Valfritt** (`report.show_integrations`, av som standard): integrationer i Home Assistant som inte fungerar (bara tillstånd och domän, aldrig felorsaken).
-**Anmälningar:** åtkomstdelen skriver en post per ändring den gör; rapportdelen tar med dem (se "Anmälningar").
+**Anmälningar:** åtkomstdelen skriver en post per lyckad ändring; rapportdelen tar med dem (se "Anmälningar").
 
 ## Behörigheter (config.yaml) – och varför
 **De gäller hela appen, alltid, även när `access.enabled` är `false`.**
@@ -108,7 +108,7 @@ Hur åtkomstdelen kopplas in i Claude Code, vilka verktyg den har (`las_*` läse
 `smgd-infrastructure` (`nuc/home/atkomst/README.md`). Servernamnet i Claude Code är `smgd-home`.
 
 ### Anmälningar
-Åtkomstdelen skriver en liten fil per ändring i `/data/anmalningar/` (`atkomst-<tid>-<slump>.json`: `{"niva","text","giltig_min"}`; lyckad ändring = `info`, nekad eller misslyckad = `varning`, aldrig `fel`).
+Åtkomstdelen skriver en liten fil per lyckad ändring i `/data/anmalningar/` (`atkomst-<tid>-<slump>.json`: `{"niva","text","giltig_min"}`, alltid `info`). Nekade och misslyckade anrop anmäls inte (från 0.5.2); de finns i den lokala ändringsloggen `/data/andringslogg.jsonl`.
 Rapportdelen läser katalogen och skickar dem som `anmalningar` i rapporten, så att det syns på övervakningssidan vad Claude gjort. Gränser och skydd: högst 15 filer per rapport
 (de nyaste), högst 4 kB, bara vanliga filer som ägs av appens egen användare och inte är skrivbara för andra, symlänkar följs aldrig, filer äldre än `giltig_min` hoppas över (rapportdelen raderar
 inget), `fel` blir `varning`, texten kapas till 500 tecken och **rensas från hemligheter** (de kända nycklarna, `Bearer …`, rapportnyckelns form och långa nyckelliknande strängar ersätts med `[dolt]`).
