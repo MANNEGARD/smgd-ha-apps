@@ -65,7 +65,7 @@ Medan SMGD Supervisor är öppen skickar appen ungefär varje sekund processor, 
 2. Ange **Tillåtna adresser** (t.ex. maskinen där Claude Code körs). Tom lista nekar allt.
 3. Slå på **På** och starta om appen. Loggen säger "SMGD Home åtkomst … lyssnar på port 8788". Saknas nyckeln eller är den för kort säger loggen "KAN INTE STARTA" och delen ligger stilla.
 4. Koppla in Claude Code enligt åtkomstdelens README (`nuc/home/atkomst/README.md` i det privata `smgd-infrastructure`; servernamnet är `smgd-home`, adressen `http://<ha-adress>:8788/mcp`).
-5. Det som Claude ändrar syns som anmälningar i rapporten (inga värden, bara vad som gjordes).
+5. Det som Claude ändrar syns som anmälningar i rapporten (inga värden, bara vad som gjordes). Nekade och misslyckade försök syns inte där, bara i appens lokala ändringslogg.
 
 ## Loggen
 | Rad | Betyder |

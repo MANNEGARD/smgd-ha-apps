@@ -46998,14 +46998,14 @@ var Andringslogg = class {
       ok = false;
       console.error(`[logg] kunde inte skriva \xE4ndringsloggen: ${e.code ?? e.message}`);
     }
-    if (anmal) ok = this.anmalan(rad) && ok;
+    if (anmal && utfall === "ok") ok = this.anmalan(rad) && ok;
     return ok;
   }
   anmalan(rad) {
     try {
       const dir = this.cfg.anmalningarDir;
       mkdirSync2(dir, { recursive: true });
-      const niva = rad.utfall === "ok" ? "info" : "varning";
+      const niva = "info";
       const text = `\xC5tkomst (Claude): ${rad.verktyg} (${rad.klass ?? "\xF6vrigt"}) \u2013 ${rad.utfall}`;
       const namn = `atkomst-${Date.now()}-${randomBytes2(3).toString("hex")}.json`;
       const tmp = path2.join(dir, `.${namn}.tmp`);

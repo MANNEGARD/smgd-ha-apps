@@ -1,5 +1,8 @@
 # Ändringar
 
+## 0.5.2
+Inga varningar på SMGD Supervisor för nekade eller misslyckade ändringar (ägarens begäran 2026-12-01). Bara lyckade ändringar anmäls (som `info`); nekade och misslyckade anrop finns med detaljer i den lokala ändringsloggen (`/data/andringslogg.jsonl`).
+
 ## 0.5.1
 Färre frågor för det som är ofarligt (ägarens begäran 2026-12-01). Inget som förut krävde flaggor av goda skäl har sänkts.
 - **Teman och andra indragna filer:** en fil som inte går att tolka men som inte kan dra in någon annan fil (inget `include`, `%TAG`, ordagrann `!<…>` eller procentkodad tagg) gör inte längre hela kartläggningen av `!include` strikt. Förut gjorde en enda sådan fil (i ägarens Home Assistant `template.yaml`, som slutar med en `|`-blockskalär utan radbrytning) att **varje** skrivning till ett tema, en automationsfil eller annan indragen fil krävde alla tre flaggorna. Filer som kan dra in något ger fortfarande strängast.
