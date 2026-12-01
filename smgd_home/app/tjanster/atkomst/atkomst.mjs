@@ -46775,13 +46775,21 @@ var Filer = class {
       closeSync(kfd);
     }
     const stampel = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
-    const kopiaRel = `${KOPIOR}/${rel}.${stampel}`;
+    let kopiaRel = `${KOPIOR}/${rel}.${stampel}`;
     const kopiaDirAbs = path.dirname(path.join(this.rot, kopiaRel));
     mkdirSync(kopiaDirAbs, { recursive: true });
     const kd = this.oppnaKatalog(kopiaDirAbs);
     try {
-      const mal = `${kd.bas}/${path.basename(kopiaRel)}`;
-      writeFileSync(mal, innehallet, { flag: "wx", mode: 384 });
+      for (let i = 0; ; i++) {
+        const mal = `${kd.bas}/${path.basename(kopiaRel)}${i ? `-${i}` : ""}`;
+        try {
+          writeFileSync(mal, innehallet, { flag: "wx", mode: 384 });
+          if (i) kopiaRel += `-${i}`;
+          break;
+        } catch (e) {
+          if (e?.code !== "EEXIST" || i >= 50) throw e;
+        }
+      }
       try {
         const bas = path.basename(rel) + ".";
         const alla = readdirSync(kd.bas).filter((n) => n.startsWith(bas)).sort();
@@ -47157,14 +47165,14 @@ var LASANDE_WS = [
 var ENTITETSTJANSTER = {
   light: ["turn_on", "turn_off", "toggle"],
   switch: ["turn_on", "turn_off", "toggle"],
-  cover: ["open_cover", "close_cover", "stop_cover", "toggle", "set_cover_position", "open_cover_tilt", "close_cover_tilt", "stop_cover_tilt", "set_cover_tilt_position"],
-  climate: ["set_temperature", "set_hvac_mode", "set_preset_mode", "set_fan_mode", "set_humidity", "set_swing_mode", "turn_on", "turn_off"],
+  cover: ["open_cover", "close_cover", "stop_cover", "toggle", "set_cover_position", "open_cover_tilt", "close_cover_tilt", "stop_cover_tilt", "set_cover_tilt_position", "toggle_cover_tilt"],
+  climate: ["set_temperature", "set_hvac_mode", "set_preset_mode", "set_fan_mode", "set_humidity", "set_swing_mode", "set_swing_horizontal_mode", "turn_on", "turn_off", "toggle"],
   fan: ["turn_on", "turn_off", "toggle", "set_percentage", "set_preset_mode", "oscillate", "set_direction", "increase_speed", "decrease_speed"],
   lock: ["lock", "unlock", "open"],
-  media_player: ["turn_on", "turn_off", "toggle", "volume_set", "volume_up", "volume_down", "volume_mute", "media_play", "media_pause", "media_play_pause", "media_stop", "media_next_track", "media_previous_track", "select_source", "select_sound_mode", "play_media", "shuffle_set", "repeat_set", "media_seek"],
-  vacuum: ["start", "pause", "stop", "return_to_base", "clean_spot", "locate", "set_fan_speed", "send_command"],
+  media_player: ["turn_on", "turn_off", "toggle", "volume_set", "volume_up", "volume_down", "volume_mute", "media_play", "media_pause", "media_play_pause", "media_stop", "media_next_track", "media_previous_track", "select_source", "select_sound_mode", "play_media", "shuffle_set", "repeat_set", "media_seek", "clear_playlist", "join", "unjoin", "browse_media", "search_media"],
+  vacuum: ["start", "pause", "stop", "return_to_base", "clean_spot", "clean_area", "locate", "set_fan_speed", "send_command"],
   humidifier: ["turn_on", "turn_off", "toggle", "set_humidity", "set_mode"],
-  water_heater: ["set_temperature", "set_operation_mode", "turn_on", "turn_off"],
+  water_heater: ["set_temperature", "set_operation_mode", "set_away_mode", "turn_on", "turn_off"],
   input_boolean: ["turn_on", "turn_off", "toggle"],
   input_number: ["set_value", "increment", "decrement"],
   input_select: ["select_option", "select_first", "select_last", "select_next", "select_previous", "set_options"],
@@ -47178,14 +47186,27 @@ var ENTITETSTJANSTER = {
   siren: ["turn_on", "turn_off", "toggle"],
   valve: ["open_valve", "close_valve", "stop_valve", "toggle", "set_valve_position"],
   remote: ["turn_on", "turn_off", "toggle", "send_command"],
-  alarm_control_panel: ["alarm_arm_away", "alarm_arm_home", "alarm_arm_night", "alarm_disarm"],
+  alarm_control_panel: ["alarm_arm_away", "alarm_arm_home", "alarm_arm_night", "alarm_arm_vacation", "alarm_arm_custom_bypass", "alarm_disarm"],
+  // 2026-12-01 (ägarens begäran: färre frågor): fler vardagstjänster på entiteter. Målet slås upp som för övriga. Läsande tjänster (svar, inga ändringar) står också här.
+  counter: ["increment", "decrement", "reset", "set_value"],
+  timer: ["start", "pause", "cancel", "finish", "change"],
+  lawn_mower: ["start_mowing", "pause", "dock"],
+  camera: ["turn_on", "turn_off", "enable_motion_detection", "disable_motion_detection"],
+  date: ["set_value"],
+  time: ["set_value"],
+  datetime: ["set_value"],
+  tts: ["speak"],
+  assist_satellite: ["announce"],
+  weather: ["get_forecasts"],
+  calendar: ["get_events"],
+  schedule: ["get_schedule"],
   update: ["install", "skip", "clear_skipped"],
   script: ["turn_off"],
   automation: ["turn_off"],
   homeassistant: ["turn_on", "turn_off", "toggle", "update_entity"]
 };
 var MALLOSA_TJANSTER = {
-  homeassistant: ["reload_all", "reload_core_config", "reload_custom_templates", "restart"],
+  homeassistant: ["reload_all", "reload_core_config", "reload_custom_templates", "restart", "check_config", "save_persistent_states"],
   automation: ["reload"],
   script: ["reload"],
   scene: ["reload"],
@@ -47203,7 +47224,16 @@ var MALLOSA_TJANSTER = {
   person: ["reload"],
   zone: ["reload"],
   persistent_notification: ["create", "dismiss", "dismiss_all", "mark_read"],
-  backup: ["create"]
+  backup: ["create"],
+  // 2026-12-01 (ägarens begäran: färre frågor): utseende, loggning och omladdningar som inte ändrar konfiguration, data eller rättigheter.
+  frontend: ["set_theme", "reload_themes"],
+  lovelace: ["reload_resources"],
+  conversation: ["reload"],
+  logger: ["set_level", "set_default_level"],
+  system_log: ["write"],
+  logbook: ["log"],
+  tts: ["clear_cache", "google_translate_say", "cloud_say"],
+  wake_on_lan: ["send_magic_packet"]
 };
 var SJALVBERORANDE = /* @__PURE__ */ new Set(["hassio", "update", "switch", "button", "homeassistant", "scene"]);
 var RADIOHARDVARA = /* @__PURE__ */ new Set(["homeassistant_yellow", "homeassistant_sky_connect", "homeassistant_connect_zbt2", "homeassistant_hardware"]);
@@ -47786,6 +47816,7 @@ function taggTillMall(nod2, d = 0) {
   }
   return nod2;
 }
+var KAN_DRA_IN = /include|%TAG|!<|![^\s,[\]{}]*%/i;
 var PRUNAD = Symbol("oforandrat");
 var kanon = (v) => JSON.stringify(v, (k, x) => x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [c]) => a < c ? -1 : a > c ? 1 : 0)) : x);
 function andratTrad(ny2, gam) {
@@ -48472,10 +48503,13 @@ var Klassare = class {
   }
   // ---------- sammanhang för indragna filer och var hemligheter används ----------
   /** Kartlägg vilka filer som dras in och var: configuration.yaml och packages/ (och allt de drar in) följs med samma tak som include (4 nivåer, 50 filer, 2 MB). Returnerar { strikt, ctx: Map fil -> [nyckelvägar], trad: Map fil -> träd }.
-   *  `strikt` = taket nått eller en fil gick inte att läsa/tolka: sammanhanget går inte att avgöra. En configuration.yaml som saknas är inte strikt (ingenting dras in). */
+   *  `strikt` = taket nått eller en fil gick inte att läsa/tolka: sammanhanget går inte att avgöra. En configuration.yaml som saknas är inte strikt (ingenting dras in).
+   *  UNDANTAG (2026-12-01): en fil som går att läsa men inte att tolka och vars text inte kan innehålla en include-tagg (ordet include, %TAG eller en ordagrann tagg !<…> saknas) kan inte dra in
+   *  någon annan fil, så sammanhanget för övriga filer är fortfarande känt. Den läggs i `otolkbara` i stället för att göra hela kartan strikt (en enda blockskalär utan avslutande radbrytning
+   *  i template.yaml gjorde annars varje skrivning till ett tema eller en indragen fil till "alla tre flaggorna"). Var hemligheter används: en ändrad hemlighet vars namn står någonstans i en otolkbar fils text klassas strängast (utan %TAG och procentkodade taggar måste !secret stå ordagrant). */
   async kartlagg() {
     if (this._karta) return this._karta;
-    const karta = { strikt: false, ctx: /* @__PURE__ */ new Map(), trad: /* @__PURE__ */ new Map(), kat: [] };
+    const karta = { strikt: false, ctx: /* @__PURE__ */ new Map(), trad: /* @__PURE__ */ new Map(), kat: [], otolkbara: [], otolkText: /* @__PURE__ */ new Map() };
     this._karta = karta;
     const bud = { filer: 0, tecken: 0 };
     const sedda = /* @__PURE__ */ new Set();
@@ -48508,7 +48542,11 @@ var Klassare = class {
       try {
         docs = /\.json$/i.test(fil) ? [JSON.parse(text)] : tolkaYaml(text);
       } catch {
-        karta.strikt = true;
+        if (KAN_DRA_IN.test(text)) karta.strikt = true;
+        else if (!karta.otolkbara.includes(fil)) {
+          karta.otolkbara.push(fil);
+          karta.otolkText.set(fil, text);
+        }
         return;
       }
       if (!karta.trad.has(fil)) karta.trad.set(fil, docs);
@@ -48605,8 +48643,9 @@ var Klassare = class {
     for (const k of /* @__PURE__ */ new Set([...ny2.keys(), ...gam.keys()])) if (!(ny2.has(k) && gam.has(k) && kanon(ny2.get(k)) === kanon(gam.get(k)))) andrade.add(k);
     if (!andrade.size) return;
     const karta = await this.kartlagg();
-    if (karta.strikt) {
-      b.kod(`${etikett}: var hemligheterna anv\xE4nds g\xE5r inte att avg\xF6ra (configuration.yaml eller en indragen fil g\xE5r inte att l\xE4sa eller tolka, eller taket f\xF6r include \xE4r n\xE5tt), s\xE5 \xE4ndringen klassas str\xE4ngast`);
+    const otolkAnv = [...karta.otolkText].filter(([, t]) => [...andrade].some((n) => t.includes(n))).map(([f]) => f);
+    if (karta.strikt || otolkAnv.length) {
+      b.kod(`${etikett}: var hemligheterna anv\xE4nds g\xE5r inte att avg\xF6ra${otolkAnv.length ? ` (${otolkAnv.slice(0, 3).join(", ")} n\xE4mner en \xE4ndrad hemlighet men g\xE5r inte att tolka)` : ""} (configuration.yaml eller en indragen fil g\xE5r inte att l\xE4sa eller tolka, eller taket f\xF6r include \xE4r n\xE5tt), s\xE5 \xE4ndringen klassas str\xE4ngast`);
       return;
     }
     const harSecret = (x, d = 0) => d > 100 ? false : x instanceof Tagg ? x.namn === "secret" && andrade.has(String(x.varde).trim()) : Array.isArray(x) ? x.some((y) => harSecret(y, d + 1)) : x !== null && typeof x === "object" && !(x instanceof Tidsstampel) ? Object.values(x).some((y) => harSecret(y, d + 1)) : false;
