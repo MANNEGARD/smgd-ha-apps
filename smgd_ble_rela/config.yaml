@@ -1,0 +1,30 @@
+name: SMGD BLE-relä
+version: "0.1.0"
+slug: smgd_ble_rela
+description: Utgående agent som låter SMGD Portals BLE-panel nå SMGD Home-åtkomstens BLE-verktyg utan att öppna hemnätet.
+url: https://github.com/MANNEGARD/smgd-ha-apps/blob/main/smgd_ble_rela/DOCS.md
+arch:
+  - amd64
+  - aarch64
+# Ingen image:-rad → Home Assistant bygger avbilden lokalt ur Dockerfile.
+startup: application
+boot: auto
+# Reläet gör bara ETT jobb i taget och har inga långa överföringar; standardstoppet (10 s) räcker.
+# Inga behörigheter begärs: ingen HA-API, inget Supervisor-API, inga portar, inget host-nätverk, ingen Docker-socket,
+# ingen konfigurationsmapp. Reläet gör bara utgående HTTP: till portalen (long-poll efter jobb) och till
+# åtkomst-addonet (MCP, bara i hemnätet). Addonets token ligger i den här appens egen konfiguration och lämnar aldrig hemmet.
+host_network: false
+hassio_api: false
+homeassistant_api: false
+options:
+  portal_url: null
+  rela_nyckel: null
+  addon_url: null
+  addon_nyckel: null
+  log_niva: info
+schema:
+  portal_url: url
+  rela_nyckel: password
+  addon_url: url
+  addon_nyckel: password
+  log_niva: list(debug|info|warn|error)
