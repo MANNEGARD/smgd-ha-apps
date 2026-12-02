@@ -49897,6 +49897,30 @@ ${innehall}`;
       return ha.ws({ ...rest, type: a.kommando });
     }
   );
+  const bleLas = async (type, extra = {}) => {
+    try {
+      return await ha.ws({ type, ...extra });
+    } catch (e) {
+      if (/unknown_command/i.test(String(e?.message ?? "")))
+        throw new Fel("smgd_ble-integrationen svarar inte i Home Assistant (verkar inte installerad eller aktiverad). Installera den f\xF6rst.");
+      throw e;
+    }
+  };
+  lagg(
+    "las_ble_enheter",
+    "L\xC4SER (\xE4ndrar inget). Ingen anslutning. Listar synliga BLE-enheter som Home Assistants Bluetooth sett genom ESPHome-proxyerna och dongeln: adress, namn, RSSI, vilken k\xE4lla (proxy/adapter) som ser enheten starkast, per-proxy-RSSI (scanners), hur l\xE4nge sedan den s\xE5gs, tj\xE4nste-UUID och tillverkar-ID. Kr\xE4ver integrationen smgd_ble. Sidbrytning. Anv\xE4nd andra_ble_gatt f\xF6r att ansluta och l\xE4sa GATT.",
+    { connectable: external_exports.boolean().default(false).describe("Sant = bara enheter som g\xE5r att ansluta till just nu (minst en proxy/adapter med ledig connectable-v\xE4g)."), sida, grans: grans(100) },
+    async (a) => {
+      const r = await bleLas("smgd_ble/list", { connectable: a.connectable });
+      return sidor(r?.devices ?? [], a.sida, a.grans);
+    }
+  );
+  lagg(
+    "las_ble_adaptrar",
+    "L\xC4SER (\xE4ndrar inget). Ingen anslutning. Listar Bluetooth-adaptrarna och ESPHome-proxyerna som Home Assistant anv\xE4nder (k\xE4lla, namn, om de kan ansluta, hur m\xE5nga enheter de ser nu) och antalet connectable scanners. Antal lediga anslutningsplatser per proxy g\xE5r inte att l\xE4sa s\xE4kert via HA:s publika API och rapporteras d\xE4rf\xF6r inte (ingen gissning). Kr\xE4ver integrationen smgd_ble.",
+    {},
+    async () => bleLas("smgd_ble/adapters")
+  );
   return v;
 }
 function pickId(attr) {
@@ -50207,6 +50231,51 @@ function andraVerktyg({ ha, filer, cfg: cfg2, backup, egen: egen2 }) {
       const r = await ha.ws(rest);
       return { backup: ctx.backup ?? null, resultat: String(a.kommando.type).toLowerCase() === "supervisor/api" ? maskaEgna(r, await egen2.slug()) : r };
     }
+  );
+  const ADRESS = external_exports.string().min(1).max(64).regex(/^[0-9A-Za-z:._-]+$/).describe('BLE-adress, t.ex. "AA:BB:CC:DD:EE:FF" (fr\xE5n las_ble_enheter).');
+  const anslutTimeout = external_exports.number().min(1).max(120).default(20).describe("Sekunder att v\xE4nta p\xE5 att anslutningen kommer upp (standard 20).");
+  const forsok = external_exports.number().int().min(1).max(10).default(3).describe("Antal anslutningsf\xF6rs\xF6k (standard 3).");
+  const bleAndra = async (type, extra, tidsgransS) => {
+    try {
+      return await ha.ws({ type, ...extra }, { tidsgrans: Math.round(tidsgransS * 1e3) });
+    } catch (e) {
+      if (/unknown_command/i.test(String(e?.message ?? "")))
+        throw new Fel("smgd_ble-integrationen svarar inte i Home Assistant (verkar inte installerad eller aktiverad). Installera den f\xF6rst.");
+      throw e;
+    }
+  };
+  lagg(
+    "andra_ble_gatt",
+    "\xC4NDRAR (kr\xE4ver \xE4garens ja): ANSLUTER till en BLE-enhet genom Home Assistants Bluetooth (proxy/dongel), l\xE4ser upp hela GATT-tr\xE4det (tj\xE4nster, egenskaper och deras flaggor som read/write/notify) och KOPPLAR NER igen. H\xE5ller anslutningsplatsen bara under anropet. Kr\xE4ver integrationen smgd_ble. Adress fr\xE5n las_ble_enheter. En anslutning kan kortvarigt uppta en av proxyns anslutningsplatser.",
+    { address: ADRESS, connect_timeout: anslutTimeout, max_attempts: forsok },
+    (a) => a.address,
+    async (a) => bleAndra("smgd_ble/gatt", { address: a.address, connect_timeout: a.connect_timeout, max_attempts: a.max_attempts }, a.connect_timeout * a.max_attempts + 45)
+  );
+  lagg(
+    "andra_ble_session",
+    '\xC4NDRAR (kr\xE4ver \xE4garens ja): \xF6ppnar en TIDSBEGR\xC4NSAD session mot en BLE-enhet genom Home Assistants Bluetooth: ansluter, utf\xF6r l\xE4s/skriv av egenskaper i ordning, prenumererar p\xE5 notiser p\xE5 angivna egenskaper under "duration" sekunder, returnerar insamlade v\xE4rden och notiser, och KOPPLAR NER. "duration" anges per anrop och har inget inbyggt tak (\xE4garens val); svaret kommer f\xF6rst n\xE4r tiden g\xE5tt. V\xE4rden anges/returneras som hex. Kr\xE4ver integrationen smgd_ble. Adress och egenskaps-UUID fr\xE5n las_ble_enheter/andra_ble_gatt. H\xE5ller en anslutningsplats s\xE5 l\xE4nge sessionen varar.',
+    {
+      address: ADRESS,
+      connect_timeout: anslutTimeout,
+      max_attempts: forsok,
+      duration: external_exports.number().min(0).max(86400).default(10).describe("Sekunder att samla notiser (standard 10, inget inbyggt tak ut\xF6ver ett dygn som skyddsr\xE4cke). 0 = bara l\xE4s/skriv, ingen v\xE4ntan."),
+      operations: external_exports.array(external_exports.object({
+        op: external_exports.enum(["read", "write"]).describe('"read" l\xE4ser egenskapen, "write" skriver value_hex.'),
+        characteristic: external_exports.string().min(1).max(64).describe("Egenskapens UUID."),
+        value_hex: external_exports.string().max(2e3).optional().describe('F\xF6r "write": v\xE4rdet som hex, t.ex. "0a1b".'),
+        response: external_exports.boolean().default(true).describe('F\xF6r "write": v\xE4nta p\xE5 svar (write-with-response). Standard sant.')
+      })).max(50).default([]).describe("L\xE4s/skriv-operationer i ordning, k\xF6rs f\xF6re notis-v\xE4ntan."),
+      notify: external_exports.array(external_exports.string().min(1).max(64)).max(20).default([]).describe("Egenskaps-UUID att prenumerera p\xE5 notiser fr\xE5n under sessionen.")
+    },
+    (a) => a.address,
+    async (a) => bleAndra("smgd_ble/session", {
+      address: a.address,
+      connect_timeout: a.connect_timeout,
+      max_attempts: a.max_attempts,
+      duration: a.duration,
+      operations: a.operations,
+      notify: a.notify
+    }, a.connect_timeout * a.max_attempts + a.duration + 45)
   );
   return v;
 }
