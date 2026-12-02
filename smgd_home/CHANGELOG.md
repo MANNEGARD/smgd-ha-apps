@@ -1,5 +1,12 @@
 # Ändringar
 
+## 0.5.3
+BLE i hela huset via Home Assistants Bluetooth (ESPHome-proxyer + CSR-dongel). Åtkomstdelen får fyra verktyg (etapp 7, ägarens beslut 2026-12-01, kräver integrationen `smgd_ble`):
+- `las_ble_enheter`, `las_ble_adaptrar` – läser synliga BLE-enheter och adaptrar/proxyer (ingen anslutning).
+- `andra_ble_gatt`, `andra_ble_session` – ansluter, läser GATT respektive läser/skriver/notis under en tidsbegränsad session, och kopplar ner (ägarens ja).
+
+Ingen spärrlista mot kända enheter och inget inbyggt sessionstak (ägarens val); frånkoppling efter varje anrop gäller alltid. Används bl.a. av BLE-panelen på SMGD Portals `/android`-sida.
+
 ## 0.5.2
 Inga varningar på SMGD Supervisor för nekade eller misslyckade ändringar (ägarens begäran 2026-12-01). Bara lyckade ändringar anmäls (som `info`); nekade och misslyckade anrop finns med detaljer i den lokala ändringsloggen (`/data/andringslogg.jsonl`).
 
